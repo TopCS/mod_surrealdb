@@ -2,7 +2,8 @@
 
 ## Prereqs
 - Rust toolchain (`rustup`, `cargo`) installed.
-  - The real client uses the SurrealDB Rust SDK `3.2.0`, which requires Rust `1.94` or newer.
+  - The real client and worker pin SurrealDB Rust SDK `4.1.6` (tested with Rust `1.96.1`).
+  - FFI smoke tests covered publish, select, update, get and LIVE on SurrealDB 4.1.6 and 4.0.1.
 - Optional: `cbindgen` if you want to regenerate the header.
 
 ## Build

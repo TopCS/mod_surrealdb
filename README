@@ -1,19 +1,26 @@
-mod_surrealdb — SurrealDB 3.2 module for FreeSWITCH
+mod_surrealdb — SurrealDB 4.1 module for FreeSWITCH
 
 Description
-mod_surrealdb connects FreeSWITCH to SurrealDB 3.2, enabling you to stream telephony data into a modern document/graph database without bespoke glue. The module can publish real‑time switch events and call detail records (CDRs) into SurrealDB tables using a lightweight Rust FFI client. It is designed to be simple to deploy on systems with packaged FreeSWITCH headers, resilient to transient database issues, and flexible in schema so you can model events and CDRs to your needs. Authentication supports either user/password or JWT token, and configuration lives in a standard FreeSWITCH autoload config. Command execution from SurrealDB back into FreeSWITCH is not embedded yet; instead, a sample Rust worker is included to demonstrate consuming a commands table and invoking `fs_cli` safely.
+mod_surrealdb connects FreeSWITCH to SurrealDB 4.1.6. It publishes switch events and call detail records (CDRs) via a Rust FFI client and can consume commands via LIVE queries. Authentication supports user/password or a JWT token.
 
 Overview
-- Publishes FreeSWITCH events and CDRs into SurrealDB 3.2 via a Rust FFI helper.
+- Publishes FreeSWITCH events and CDRs into SurrealDB 4.1 via a Rust FFI helper.
 - Buildable outside the FreeSWITCH source tree using system headers (libfreeswitch-dev).
-- Commands consumer is currently external: a sample Rust worker is provided under `cmd/surreal_commands_worker` to execute fs_cli commands from a SurrealDB table.
-- Compatible with SurrealDB 3.2.x features including DiskANN (HNSW+DiskANN hybrid vector search) and authlimit for fine-grained access control.
+- Commands can run in the module or via the standalone Rust worker in `cmd/surreal_commands_worker`.
+- WebSocket transport: host:port or ws:// for plain connections; wss:// or https:// for TLS.
+- Writes bind JSON as data and report statement errors. Reads use the SDK JSON writer and fail on insufficient output space.
+- Command consumers claim only records still marked 'new' before dispatching them.
+
+Upgrading from 3.x
+- Target server: SurrealDB 4.1.6. The module does not upgrade the server or migrate existing data.
+- Follow the server upgrade guide at https://surrealdb.com/docs before switching production data.
+- Rebuild the real FFI library and the worker with their respective Cargo.lock files. Test publish and LIVE against your target server before deployment.
 
 Build
 - Prereqs: `libfreeswitch-dev`, `pkg-config`, `cmake`, Rust toolchain (for the FFI helper).
-  - The real FFI client uses the SurrealDB Rust SDK `3.2.0`, whose dependency graph requires Rust `1.94` or newer.
+  - Both Rust clients pin SurrealDB SDK `4.1.6`. Tested with Rust `1.96.1`.
 - Build FFI (stub by default): `cd surrealdb_ffi && cargo build --release`
-  - Real client (3.2): `cargo build --release --no-default-features --features real`
+  - Real client (4.1): `cargo build --locked --release --no-default-features --features real`
 - Build module (CMake):
   - `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release`
   - `cmake --build build -j`
@@ -46,7 +53,7 @@ Configuration
   - `enable-cdr=true`, `cdr-table=fs_cdr`.
 
 Commands (SurrealDB -> FreeSWITCH)
-- Status: not implemented inside the module yet. Use the external worker as reference.
+- For embedded LIVE commands, set `enable-commands` to true and configure `command-table` with the real FFI client. Alternatively, run the worker below. Restrict command-table writes to trusted users: they can execute FreeSWITCH commands.
 - Sample worker: `cmd/surreal_commands_worker` (Rust, connects via WS and runs `fs_cli -x ...`).
   - Build: `cd cmd/surreal_commands_worker && cargo build --release`
   - Run: `SURREALDB_USER=root SURREALDB_PASS=root cmd/surreal_commands_worker/target/release/surreal_commands_worker --url 127.0.0.1:8000 --ns test --db test --table fs_commands`

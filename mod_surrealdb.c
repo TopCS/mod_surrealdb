@@ -358,21 +358,26 @@ static void on_command_cb(const char* topic, const char* json, void* user_data)
         } else {
             snprintf(result_buf, sizeof(result_buf), "missing action");
         }
-        cJSON_Delete(root);
     } else {
         snprintf(result_buf, sizeof(result_buf), "invalid json");
     }
 
     if (st->handle && id) {
         for (size_t i = 0; result_buf[i]; ++i) { if (result_buf[i] == '\n' || result_buf[i] == '\r') result_buf[i] = ' '; }
-        char patch[768];
-        snprintf(patch, sizeof(patch),
-                 "{\"status\":\"%s\",\"processed_at\":%ld,\"result\":\"%s\"}",
-                 ok ? "done" : "failed", (long)time(NULL), result_buf);
-        if (surreal_update(st->handle, topic, id, patch) != 0) {
+        cJSON *ack = cJSON_CreateObject();
+        if (ack) {
+            cJSON_AddStringToObject(ack, "status", ok ? "done" : "failed");
+            cJSON_AddNumberToObject(ack, "processed_at", (double)time(NULL));
+            cJSON_AddStringToObject(ack, "result", result_buf);
+        }
+        char *patch = ack ? cJSON_PrintUnformatted(ack) : NULL;
+        if (!patch || surreal_update(st->handle, topic, id, patch) != 0) {
             switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_WARNING, "%s: failed to ack command id=%s on %s\n", MOD_SURREALDB_NAME, id, topic);
         }
+        free(patch);
+        if (ack) cJSON_Delete(ack);
     }
+    if (root) cJSON_Delete(root); /* id borrows root until the acknowledgement completes. */
 #endif
 }
 

@@ -8,7 +8,7 @@ use tokio::process::Command;
 use tokio::time::sleep;
 use tracing::{info, warn};
 
-use surrealdb::engine::remote::ws::{Client, Ws};
+use surrealdb::engine::remote::ws::{Client, Ws, Wss};
 use surrealdb::opt::auth::Root;
 use surrealdb::types::{Action, RecordId, ToSql, Value as SurValue};
 use surrealdb::Surreal;
@@ -54,9 +54,12 @@ fn normalize_ws_hostport(url: &str) -> String {
 
 async fn connect(opts: &Opts) -> Result<Surreal<Client>> {
     let hostport = normalize_ws_hostport(&opts.url);
-    let db = Surreal::new::<Ws>(&hostport)
-        .await
-        .with_context(|| format!("ws connect failed (to {})", hostport))?;
+    let url = opts.url.trim();
+    let db = if url.starts_with("https://") || url.starts_with("wss://") {
+        Surreal::new::<Wss>(&hostport).await
+    } else {
+        Surreal::new::<Ws>(&hostport).await
+    }.context("WebSocket connect failed")?;
     if let Some(token) = &opts.token {
         db.authenticate(token).await.context("token auth failed")?;
     } else {
@@ -96,32 +99,34 @@ async fn fs_exec(fs_cli: &str, cmd: &str, args: Option<&str>) -> Result<String> 
     }
 }
 
-async fn claim(db: &Surreal<Client>, table: &str, key: &str) -> Result<()> {
-    let sql = format!("UPDATE {}:{} SET status = 'processing', claimed_at = time::now()", table, key);
-    db.query(sql).await.context("claim update failed")?;
-    Ok(())
+async fn claim(db: &Surreal<Client>, record: &RecordId) -> Result<bool> {
+    let ids = db.query("UPDATE $record SET status = 'processing', claimed_at = time::now() WHERE string::lowercase(status) = 'new' RETURN VALUE id")
+        .bind(("record", record.clone())).await?
+        .take::<Vec<RecordId>>(0).context("claim update failed")?;
+    Ok(!ids.is_empty())
 }
 
-async fn ack(db: &Surreal<Client>, table: &str, key: &str, ok: bool, result: &str) -> Result<()> {
+async fn ack(db: &Surreal<Client>, record: RecordId, ok: bool, result: &str) -> Result<()> {
     let safe = result.replace('\n', " ").replace('\r', " ");
     let patch = json!({
         "status": if ok { "done" } else { "failed" },
         "processed_at": chrono::Utc::now().timestamp(),
         "result": safe,
     });
-    let sql = format!("UPDATE {}:{} MERGE {}", table, key, patch);
-    db.query(sql).await.context("ack update failed")?;
+    db.query("UPDATE $record MERGE $patch RETURN NONE")
+        .bind(("record", record)).bind(("patch", patch))
+        .await?.check().context("ack update failed")?;
     Ok(())
 }
 
 async fn handle_row(opts: &Opts, db: &Surreal<Client>, row: CmdRow) -> Result<()> {
     let tb = row.id.table.to_string();
     let key = row.id.key.to_sql();
-    claim(db, &tb, &key).await.ok();
+    if !claim(db, &row.id).await? { return Ok(()); }
 
     let action = row.action.unwrap_or_default().to_ascii_lowercase();
     let mut ok = false;
-    let mut res = String::new();
+    let res: String;
     match action.as_str() {
         "api" => {
             let cmd = row.cmd.unwrap_or_default();
@@ -161,7 +166,7 @@ async fn handle_row(opts: &Opts, db: &Surreal<Client>, row: CmdRow) -> Result<()
         _ => res = format!("unknown action: {}", action),
     }
 
-    ack(db, &tb, &key, ok, &res).await.ok();
+    ack(db, row.id, ok, &res).await?;
     if ok {
         info!(url = %opts.url, ns = %opts.ns, db = %opts.db, table = %opts.table, "done: {}", res);
     } else {
@@ -182,7 +187,7 @@ async fn live_loop(opts: &Opts, db: &Surreal<Client>) -> Result<()> {
         if notif.action != Action::Create && notif.action != Action::Update { continue; }
         let row: CmdRow = CmdRow::deserialize(notif.data).map_err(|e| anyhow!("live row decode failed: {}", e))?;
         if !matches!(row.status.as_deref(), Some(s) if s.eq_ignore_ascii_case("new")) { continue; }
-        handle_row(opts, db, row).await.ok();
+        if let Err(e) = handle_row(opts, db, row).await { warn!("command failed: {e:#}"); }
     }
     Err(anyhow!("live stream ended"))
 }
@@ -190,16 +195,18 @@ async fn live_loop(opts: &Opts, db: &Surreal<Client>) -> Result<()> {
 async fn poll_loop(opts: &Opts, db: &Surreal<Client>) -> Result<()> {
     info!(table = %opts.table, every_ms = %opts.poll_ms, "starting POLL loop");
     loop {
-        let sql = format!(
-            "SELECT *, type::string(id) AS id FROM {} WHERE status = 'new' LIMIT 50",
-            opts.table
-        );
-        match db.query(sql).await {
+        match db.query("SELECT * FROM type::table($table) WHERE status = 'new' LIMIT 50")
+            .bind(("table", opts.table.clone())).await {
             Ok(mut resp) => match resp.take::<Vec<SurValue>>(0) {
                 Ok(list) => {
                     if !list.is_empty() { info!(count=list.len(), table = %opts.table, "fetched new rows"); }
                     for v in list {
-                        if let Ok(row) = CmdRow::deserialize(v) { handle_row(opts, db, row).await.ok(); }
+                        match CmdRow::deserialize(v) {
+                            Ok(row) => {
+                                if let Err(e) = handle_row(opts, db, row).await { warn!("command failed: {e:#}"); }
+                            }
+                            Err(e) => warn!("invalid command: {e}"),
+                        }
                     }
                 }
                 Err(e) => warn!("decode failed: {}", e),

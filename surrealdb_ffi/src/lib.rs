@@ -208,7 +208,7 @@ mod api {
     use std::sync::atomic::AtomicBool;
 
     use surrealdb::Surreal;
-    use surrealdb::engine::remote::ws::Ws;
+    use surrealdb::engine::remote::ws::{Client, Ws, Wss};
     use surrealdb::opt::auth::Root;
 
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();
@@ -244,7 +244,7 @@ mod api {
     pub struct SurHandle {
         last_error_code: AtomicI32,
         callback: Mutex<Option<(SurCommandCb, *mut c_void)>>,
-        client: Option<Surreal<Ws>>,
+        client: Mutex<Option<Surreal<Client>>>,
         url: String,
         ns: String,
         db: String,
@@ -253,11 +253,26 @@ mod api {
         last_error_msg: Mutex<String>,
     }
 
+    impl SurHandle {
+        fn connection(&self) -> Option<Surreal<Client>> {
+            let mut slot = self.client.lock().ok()?;
+            if slot.is_none() {
+                *slot = open_client(&self.url, &self.ns, &self.db, &self.auth).ok();
+            }
+            slot.clone()
+        }
+    }
+
     struct Sub {
         stop: Arc<AtomicBool>,
         handle: JoinHandle<()>,
-        cb: SurCommandCb,
-        user: *mut c_void,
+    }
+
+    impl Drop for Sub {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            self.handle.abort();
+        }
     }
 
     fn cstr_to_str<'a>(ptr: *const c_char) -> Option<&'a str> { if ptr.is_null() { return None; } unsafe { CStr::from_ptr(ptr) }.to_str().ok() }
@@ -294,25 +309,29 @@ mod api {
         u.to_string()
     }
 
-    fn open_client(url: &str, ns: &str, db: &str, auth: &Auth) -> Result<Surreal<Ws>, ()> {
-        let url = normalize_ws_url(url);
-        let rt = match RUNTIME.get() { Some(rt) => rt, None => { set_err(-101); return Err(()); } };
-        rt.block_on(async move {
-            let dbh = match Surreal::new::<Ws>(&format!("ws://{}", url)).await {
-                Ok(v) => v,
-                Err(_) => { set_err(-102); return Err(()); }
-            };
-            match auth {
-                Auth::UserPass { user, pass } => {
-                    if dbh.signin(Root { username: user.clone(), password: pass.clone() }).await.is_err() { set_err(-103); return Err(()); }
-                }
-                Auth::Token(token) => {
-                    if dbh.authenticate(token).await.is_err() { set_err(-104); return Err(()); }
-                }
+    fn open_client(url: &str, ns: &str, db: &str, auth: &Auth) -> Result<Surreal<Client>, ()> {
+        let rt = RUNTIME.get().ok_or_else(|| set_err(-101))?;
+        rt.block_on(connect_client(url, ns, db, auth))
+    }
+
+    async fn connect_client(url: &str, ns: &str, db: &str, auth: &Auth) -> Result<Surreal<Client>, ()> {
+        let endpoint = normalize_ws_url(url);
+        let dbh = if url.trim().starts_with("wss://") || url.trim().starts_with("https://") {
+            Surreal::new::<Wss>(endpoint).await
+        } else {
+            Surreal::new::<Ws>(endpoint).await
+        }.map_err(|_| set_err(-102))?;
+        match auth {
+            Auth::UserPass { user, pass } => {
+                dbh.signin(Root { username: user.clone(), password: pass.clone() })
+                    .await.map_err(|_| set_err(-103))?;
             }
-            if dbh.use_ns(ns).use_db(db).await.is_err() { set_err(-105); return Err(()); }
-            Ok::<_, ()>(dbh)
-        })
+            Auth::Token(token) => {
+                dbh.authenticate(token).await.map_err(|_| set_err(-104))?;
+            }
+        }
+        dbh.use_ns(ns).use_db(db).await.map_err(|_| set_err(-105))?;
+        Ok(dbh)
     }
 
     #[no_mangle]
@@ -329,7 +348,7 @@ mod api {
                 let handle = Box::new(SurHandle {
                     last_error_code: AtomicI32::new(0),
                     callback: Mutex::new(None),
-                    client: Some(client),
+                    client: Mutex::new(Some(client)),
                     url: url_s,
                     ns: ns_s,
                     db: db_s,
@@ -357,7 +376,7 @@ mod api {
                 let handle = Box::new(SurHandle {
                     last_error_code: AtomicI32::new(0),
                     callback: Mutex::new(None),
-                    client: Some(client),
+                    client: Mutex::new(Some(client)),
                     url: url_s,
                     ns: ns_s,
                     db: db_s,
@@ -380,28 +399,20 @@ mod api {
 
         let value: JsonValue = match serde_json::from_str(json) { Ok(v) => v, Err(_) => return -5 };
 
-        let h = unsafe { &mut *handle };
+        let h = unsafe { &*handle };
         if let Ok(mut m) = h.last_error_msg.lock() { m.clear(); }
-        let client = match h.client.as_ref() {
-            Some(c) => c,
-            None => {
-                // Try to reconnect lazily
-                match open_client(&h.url, &h.ns, &h.db, &h.auth) {
-                    Ok(c) => { h.client = Some(c); h.client.as_ref().unwrap() }
-                    Err(_) => return -2,
-                }
-            }
-        };
+        let Some(client) = h.connection() else { return -2 };
 
         let rt = match RUNTIME.get() { Some(rt) => rt, None => return -1 };
 
         let res: Result<(), String> = rt.block_on(async {
-            // Safer path: use SQL with validated table identifier and canonical JSON string
-            // Validate table name to be conservative
-            if !table.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' ) { return Err("invalid table identifier".to_string()); }
-            let json_str = match serde_json::to_string(&value) { Ok(s) => s, Err(e) => return Err(format!("json stringify failed: {}", e)) };
-            let sql = format!("CREATE {} CONTENT {}", table, json_str);
-            match client.query(sql).await { Ok(_) => Ok(()), Err(e) => Err(format!("{}", e)) }
+            if table.is_empty() || !table.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Err("invalid table identifier".to_string());
+            }
+            client.query("CREATE type::table($table) CONTENT $payload RETURN NONE")
+                .bind(("table", table.to_owned()))
+                .bind(("payload", value))
+                .await.and_then(|response| response.check()).map(|_| ()).map_err(|e| e.to_string())
         });
 
         match res {
@@ -409,7 +420,7 @@ mod api {
             Err(e) => {
                 if let Ok(mut msg) = h.last_error_msg.lock() { *msg = e; }
                 h.last_error_code.store(-6, Ordering::Relaxed);
-                h.client = None;
+                if let Ok(mut slot) = h.client.lock() { *slot = None; }
                 -6
             }
         }
@@ -483,17 +494,17 @@ mod api {
             use surrealdb::types::{Action, RecordId, ToSql, Value as SurValue};
 
             log_info(&format!("subscribe loop starting on {} (LIVE)", table_stream));
-            let mut client = open_client(&url, &ns, &db, &auth).ok();
+            let mut client = None;
             'outer: loop {
                 if stop_clone.load(std::sync::atomic::Ordering::Relaxed) { break; }
                 if client.is_none() {
-                    client = open_client(&url, &ns, &db, &auth).ok();
+                    client = connect_client(&url, &ns, &db, &auth).await.ok();
                     if client.is_none() { log_info(&format!("live connect failed on {}; retrying", table_stream)); sleep(Duration::from_millis(1000)).await; continue; }
                 }
                 let dbh = client.as_ref().unwrap();
                 log_info(&format!("live connected on {}", table_stream));
                 // Start LIVE SELECT stream
-                let mut stream = match dbh.select(&table_stream).live().await {
+                let mut stream = match dbh.select::<Vec<SurValue>>(&table_stream).live().await {
                     Ok(s) => s,
                     Err(e) => { log_info(&format!("live start failed on {}: {}", table_stream, e)); client = None; sleep(Duration::from_millis(1000)).await; continue; }
                 };
@@ -526,8 +537,11 @@ mod api {
                     let key = idonly.id.key.to_sql();
                     let id_str = key;
                     // Claim the record
-                    let claim = format!("UPDATE {}:{} SET status = 'processing', claimed_at = time::now()", table_stream, id_str);
-                    match dbh.query(claim).await {
+                    let claim = dbh.query("UPDATE $record SET status = 'processing', claimed_at = time::now() WHERE string::lowercase(status) = 'new' RETURN VALUE id")
+                        .bind(("record", idonly.id)).await
+                        .and_then(|mut response| response.take::<Vec<RecordId>>(0));
+                    match claim {
+                        Ok(ids) if ids.is_empty() => continue,
                         Ok(_) => {
                             // Ensure id is a JSON string for the callback
                             if let Some(obj) = json.as_object_mut() { obj.insert("id".to_string(), serde_json::Value::String(format!("{}:{}", tb, id_str))); }
@@ -536,7 +550,8 @@ mod api {
                                     if let Ok(cjson) = std::ffi::CString::new(txt) {
                                         if let Some(cb_fn) = cb_to_use {
                                             let user_ptr = user_ptr_usize as *mut c_void;
-                                            cb_fn(ctopic.as_ptr(), cjson.as_ptr(), user_ptr);
+                                            // The synchronous C callback can re-enter surreal_update.
+                                            tokio::task::block_in_place(|| cb_fn(ctopic.as_ptr(), cjson.as_ptr(), user_ptr));
                                         }
                                     }
                                 }
@@ -553,7 +568,7 @@ mod api {
         });
 
         let mut subs = match h.subs.lock() { Ok(m) => m, Err(_) => return -4 };
-        subs.insert(table, Sub { stop, handle: join, cb, user: user_data });
+        subs.insert(table, Sub { stop, handle: join });
         0
     }
 
@@ -563,9 +578,7 @@ mod api {
         let h = unsafe { &*handle };
         let table = match cstr_to_str(_topic) { Some(s) => s, None => return -3 };
         let mut subs = match h.subs.lock() { Ok(m) => m, Err(_) => return -2 };
-        if let Some(sub) = subs.remove(&*table) {
-            sub.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            sub.handle.abort();
+        if subs.remove(table).is_some() {
             return 0;
         }
         -4
@@ -574,33 +587,18 @@ mod api {
     #[no_mangle]
     pub extern "C" fn surreal_update(handle: *mut SurHandle, table: *const c_char, id: *const c_char, json_patch: *const c_char) -> c_int {
         if handle.is_null() { return -1; }
-        let h = unsafe { &mut *handle };
+        let h = unsafe { &*handle };
         let table = match cstr_to_str(table) { Some(s) => s, None => return -2 };
-        let mut id = match cstr_to_str(id) { Some(s) => s.to_string(), None => return -3 };
-        // Normalize id: allow fully qualified "table:id" or bare id
-        if let Some(stripped) = id.strip_prefix(&format!("{}:", table)) { id = stripped.to_string(); }
-        if !table.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' ) { return -2; }
-        if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' ) { return -3; }
+        let Some(record) = cstr_to_str(id).and_then(|id| record_id(table, id)) else { return -3 };
         let patch = match cstr_to_str(json_patch) { Some(s) => s, None => return -4 };
         let value: JsonValue = match serde_json::from_str(patch) { Ok(v) => v, Err(_) => return -5 };
-        let client = match h.client.as_ref() {
-            Some(c) => c,
-            None => {
-                match open_client(&h.url, &h.ns, &h.db, &h.auth) {
-                    Ok(c) => { h.client = Some(c); h.client.as_ref().unwrap() }
-                    Err(_) => return -6,
-                }
-            }
-        };
+        let Some(client) = h.connection() else { return -6 };
         let rt = match RUNTIME.get() { Some(rt) => rt, None => return -7 };
-        // Use SQL to avoid method-shape mismatches and capture error text
         let res: Result<(), String> = rt.block_on(async {
-            let json_str = match serde_json::to_string(&value) { Ok(s) => s, Err(e) => return Err(format!("json stringify failed: {}", e)) };
-            let sql = format!("UPDATE {}:{} MERGE {}", table, id, json_str);
-            match client.query(sql).await {
-                Ok(_) => Ok(()),
-                Err(e) => Err(format!("{}", e)),
-            }
+            client.query("UPDATE $record MERGE $patch RETURN NONE")
+                .bind(("record", record))
+                .bind(("patch", value))
+                .await.and_then(|response| response.check()).map(|_| ()).map_err(|e| e.to_string())
         });
         match res {
             Ok(()) => 0,
@@ -618,43 +616,21 @@ mod api {
     #[no_mangle]
     pub extern "C" fn surreal_select(handle: *mut SurHandle, table: *const c_char, limit: u32, out_json: *mut c_char, out_len: u32) -> c_int {
         if handle.is_null() || out_json.is_null() || out_len == 0 { return -1; }
-        let h = unsafe { &mut *handle };
+        let h = unsafe { &*handle };
         let table = match cstr_to_str(table) { Some(s) => s, None => return -2 };
         if !table.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' ) { return -3; }
         let limit = if limit == 0 { 100 } else { limit.min(10000) };
-        let client = match h.client.as_ref() {
-            Some(c) => c,
-            None => {
-                match open_client(&h.url, &h.ns, &h.db, &h.auth) {
-                    Ok(c) => { h.client = Some(c); h.client.as_ref().unwrap() }
-                    Err(_) => return -4,
-                }
-            }
-        };
+        let Some(client) = h.connection() else { return -4 };
         let rt = match RUNTIME.get() { Some(rt) => rt, None => return -5 };
-        // Project string-cast id last to override typed id in output JSON
-        let sql = format!("SELECT *, type::string(id) AS id FROM {} LIMIT {}", table, limit);
-        let res: Result<String, String> = rt.block_on(async {
-            match client.query(sql).await {
-                Ok(mut resp) => {
-                    match resp.take::<Vec<serde_json::Value>>(0) {
-                        Ok(list) => serde_json::to_string(&list).map_err(|e| format!("json encode failed: {}", e)),
-                        Err(e) => Err(format!("decode failed: {}", e)),
-                    }
-                }
-                Err(e) => Err(format!("{}", e))
-            }
+        let res = rt.block_on(async {
+            client.query("SELECT * FROM type::table($table) LIMIT $limit")
+                .bind(("table", table.to_owned())).bind(("limit", limit))
+                .await?.take::<surrealdb::types::Value>(0)
         });
         match res {
-            Ok(s) => {
-                let bytes = s.as_bytes();
-                let n = (bytes.len().min((out_len - 1) as usize)) as usize;
-                unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_json as *mut u8, n) };
-                unsafe { *(out_json.wrapping_add(n as usize)) = 0 };
-                0
-            }
+            Ok(value) => write_result(value, out_json, out_len),
             Err(e) => {
-                if let Ok(mut msg) = h.last_error_msg.lock() { *msg = e; }
+                if let Ok(mut msg) = h.last_error_msg.lock() { *msg = e.to_string(); }
                 h.last_error_code.store(-9, Ordering::Relaxed);
                 -6
             }
@@ -664,48 +640,71 @@ mod api {
     #[no_mangle]
     pub extern "C" fn surreal_get(handle: *mut SurHandle, table: *const c_char, id: *const c_char, out_json: *mut c_char, out_len: u32) -> c_int {
         if handle.is_null() || out_json.is_null() || out_len == 0 { return -1; }
-        let h = unsafe { &mut *handle };
+        let h = unsafe { &*handle };
         let table = match cstr_to_str(table) { Some(s) => s, None => return -2 };
-        let mut id = match cstr_to_str(id) { Some(s) => s.to_string(), None => return -3 };
-        if !table.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' ) { return -4; }
-        if let Some(stripped) = id.strip_prefix(&format!("{}:", table)) { id = stripped.to_string(); }
-        let client = match h.client.as_ref() {
-            Some(c) => c,
-            None => {
-                match open_client(&h.url, &h.ns, &h.db, &h.auth) {
-                    Ok(c) => { h.client = Some(c); h.client.as_ref().unwrap() }
-                    Err(_) => return -5,
-                }
-            }
-        };
+        let Some(record) = cstr_to_str(id).and_then(|id| record_id(table, id)) else { return -4 };
+        let Some(client) = h.connection() else { return -5 };
         let rt = match RUNTIME.get() { Some(rt) => rt, None => return -6 };
-        let res: Result<String, String> = rt.block_on(async {
-            let sql = format!("SELECT *, type::string(id) AS id FROM {} WHERE id = {}:{} LIMIT 1", table, table, id);
-            match client.query(sql).await {
-                Ok(mut resp) => {
-                    match resp.take::<Vec<serde_json::Value>>(0) {
-                        Ok(mut list) => {
-                            if let Some(v) = list.pop() { serde_json::to_string(&v).map_err(|e| format!("json encode failed: {}", e)) } else { Ok("null".to_string()) }
-                        }
-                        Err(e) => Err(format!("decode failed: {}", e)),
-                    }
-                }
-                Err(e) => Err(format!("{}", e))
-            }
+        let res = rt.block_on(async {
+            client.query("SELECT * FROM ONLY $record").bind(("record", record))
+                .await?.take::<surrealdb::types::Value>(0)
         });
         match res {
-            Ok(s) => {
-                let bytes = s.as_bytes();
-                let n = (bytes.len().min((out_len - 1) as usize)) as usize;
-                unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_json as *mut u8, n) };
-                unsafe { *(out_json.wrapping_add(n as usize)) = 0 };
-                0
-            }
+            Ok(value) => write_result(value, out_json, out_len),
             Err(e) => {
-                if let Ok(mut msg) = h.last_error_msg.lock() { *msg = e; }
+                if let Ok(mut msg) = h.last_error_msg.lock() { *msg = e.to_string(); }
                 h.last_error_code.store(-10, Ordering::Relaxed);
                 -6
             }
+        }
+    }
+
+    fn record_id(table: &str, id: &str) -> Option<surrealdb::types::RecordId> {
+        if table.is_empty() || !table.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return None;
+        }
+        let key = id.strip_prefix(&format!("{table}:")).unwrap_or(id);
+        if key.is_empty() { return None; }
+        if let Ok(number) = key.parse::<i64>() {
+            return Some(surrealdb::types::RecordId::new(table, number));
+        }
+        surrealdb::types::RecordId::parse_simple(&format!("{table}:{key}")).ok()
+    }
+
+    fn write_result(value: surrealdb::types::Value, out: *mut c_char, len: u32) -> c_int {
+        let mut bytes = Vec::new();
+        value.write_json(&mut bytes);
+        if bytes.len() >= len as usize {
+            unsafe { *out = 0 };
+            return -7;
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out.cast(), bytes.len());
+            *out.add(bytes.len()) = 0;
+        }
+        0
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use surrealdb::types::{RecordId, Value};
+
+        #[test]
+        fn record_keys_preserve_type() {
+            assert_eq!(record_id("calls", "calls:42"), Some(RecordId::new("calls", 42_i64)));
+            assert_eq!(record_id("calls", "`42`"), Some(RecordId::new("calls", "42")));
+            assert_eq!(record_id("calls", "a-b"), Some(RecordId::new("calls", "a-b")));
+            assert!(record_id("calls", "calls:").is_none());
+        }
+
+        #[test]
+        fn json_requires_space_for_terminator() {
+            let mut buf = [1; 5];
+            assert_eq!(write_result(Value::Null, buf.as_mut_ptr(), 4), -7);
+            assert_eq!(buf[0], 0);
+            assert_eq!(write_result(Value::Null, buf.as_mut_ptr(), 5), 0);
+            assert_eq!(unsafe { CStr::from_ptr(buf.as_ptr()) }.to_bytes(), b"null");
         }
     }
 }

@@ -3,7 +3,7 @@ name = "surrealdb_ffi"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "C ABI wrapper around SurrealDB v3 client for FreeSWITCH modules"
+description = "C ABI wrapper around SurrealDB v4 client for FreeSWITCH modules"
 
 [lib]
 crate-type = ["cdylib"]
@@ -16,7 +16,7 @@ real = ["dep:surrealdb", "dep:tokio", "dep:serde_json", "dep:futures", "dep:serd
 
 [dependencies]
 # Real client deps are optional and activated by the `real` feature.
-surrealdb = { version = "=3.2.0", default-features = true, optional = true }
+surrealdb = { version = "=4.1.6", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"], optional = true }
 serde_json = { version = "1", optional = true }
 futures = { version = "0.3", optional = true }
