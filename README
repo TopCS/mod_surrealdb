@@ -51,6 +51,7 @@ Configuration
   - Optional backpressure: `send-queue-size`, `circuit-breaker-ms`.
 - CDR sink:
   - `enable-cdr=true`, `cdr-table=fs_cdr`.
+  - Optional call graph: see `docs/cdr-graph.md` and `examples/cdr_graph.surql`.
 
 Commands (SurrealDB -> FreeSWITCH)
 - For embedded LIVE commands, set `enable-commands` to true and configure `command-table` with the real FFI client. Alternatively, run the worker below. Restrict command-table writes to trusted users: they can execute FreeSWITCH commands.
