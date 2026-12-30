@@ -51,3 +51,49 @@ Who dialed extension 200?
 SELECT <-fs_dialed<-fs_cdr<-fs_originated<-fs_endpoint.number AS callers
 FROM fs_endpoint:['office', '200'];
 ```
+
+## Conversations, bridges and transfers
+
+Install [call_graph.surql](../examples/call_graph.surql) after the endpoint
+script in the same database. Both scripts assume the default CDR table.
+Run [the test](../tests/call_graph.surql) in an empty disposable database.
+Rebuild and deploy the module, set both `enable-cdr` and `enable-call-graph`
+to `true` and reload the module. The generic `enable-events` sink is independent.
+The ingestion account must also be able to create `fs_bridge_event` records.
+
+    fs_call -> fs_has_leg -> fs_cdr
+    fs_cdr -> fs_spawned -> fs_cdr
+    fs_cdr -> fs_bridge -> fs_cdr
+    fs_cdr -> fs_has_transfer -> fs_transfer
+
+The projection processes new, append-only records, not historical rows or
+edits to correlation fields. It groups legs by Channel-Call-UUID. If absent
+or reset to the leg's own ID, it prefers originating_leg_uuid, then the leg ID.
+This is a grouping hint, not a global conversation identifier. A transfer can
+span groups. Follow fs_spawned for origination and fs_bridge for observed
+connections. Neither relation alone proves answered audio.
+
+Bridge starts and ends are separate observations with FreeSWITCH timestamps
+in microseconds, not inferred intervals. They can arrive before either leg.
+The shared queue can drop observations under load. Missing CDRs leave unresolved
+references; deleting a leg can remove associated edges. Retain the source
+fs_bridge_event rows as long as needed and expire them separately. Deleting
+one removes its edge. Empty fs_call groups also need separate retention.
+
+The CDR stores transfer_history (falling back to transfer_source). Recognized
+bl_xfer and att_xfer entries retain the epoch string, channel UUID and raw
+destination or SIP details. Unknown formats remain in the CDR. These entries
+describe transfer requests, not guaranteed success or a verified target leg.
+Restrict access to SIP details. Deleting the CDR removes its transfer records.
+
+Replace the example UUID with the group key:
+
+```surql
+LET $call = type::record("fs_call", "12345678-1234-1234-1234-123456789012");
+LET $legs = SELECT VALUE out FROM fs_has_leg WHERE in = $call;
+SELECT id, direction, caller_id_number, destination_number, billsec,
+       ->fs_spawned->fs_cdr AS children, ->fs_has_transfer->fs_transfer.* AS transfers
+FROM $legs;
+SELECT in, out, phase, at_us FROM fs_bridge
+WHERE in IN $legs OR out IN $legs ORDER BY at_us;
+```

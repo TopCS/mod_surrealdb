@@ -70,6 +70,7 @@ typedef struct mod_surrealdb_cfg_s {
 	uint32_t circuit_breaker_ms;
     /* CDR sink */
     switch_bool_t enable_cdr;
+    switch_bool_t enable_call_graph;
     char *cdr_table;
 } mod_surrealdb_cfg_t;
 
@@ -85,7 +86,8 @@ typedef struct mod_surrealdb_state_s {
 	switch_queue_t *send_queue;
 	switch_thread_t *event_thread;
 	switch_time_t cb_reset_time;
-	switch_event_node_t *event_nodes[SWITCH_EVENT_ALL];
+	/* Generic filter plus hangup, bridge and unbridge subscriptions. */
+	switch_event_node_t *event_nodes[SWITCH_EVENT_ALL + 3];
 	int event_nodes_count;
 } mod_surrealdb_state_t;
 
@@ -159,6 +161,8 @@ static void mod_surrealdb_read_config(switch_memory_pool_t *pool)
 					if (v) g_mod.cfg.circuit_breaker_ms = v;
 				} else if (!strcasecmp(name, "enable-cdr")) {
 					g_mod.cfg.enable_cdr = switch_true(value);
+				} else if (!strcasecmp(name, "enable-call-graph")) {
+					g_mod.cfg.enable_call_graph = switch_true(value);
 				} else if (!strcasecmp(name, "cdr-table")) {
 					g_mod.cfg.cdr_table = switch_core_strdup(pool, value);
 				}
@@ -424,6 +428,17 @@ static void mod_surrealdb_event_handler(switch_event_t *evt)
 	}
 }
 
+static void add_call_metadata(cJSON *root, switch_event_t *evt)
+{
+	const char *call = switch_event_get_header(evt, "Channel-Call-UUID");
+	const char *parent = switch_event_get_header(evt, "variable_originating_leg_uuid");
+	const char *history = switch_event_get_header(evt, "variable_transfer_history");
+	if (!zstr(call)) cJSON_AddStringToObject(root, "call_uuid", call);
+	if (!zstr(parent)) cJSON_AddStringToObject(root, "originating_leg_uuid", parent);
+	if (zstr(history)) history = switch_event_get_header(evt, "variable_transfer_source");
+	if (!zstr(history)) cJSON_AddStringToObject(root, "transfer_history", history);
+}
+
 static void mod_surrealdb_cdr_handler(switch_event_t *evt)
 {
 	mod_surrealdb_state_t *st = (mod_surrealdb_state_t *)evt->bind_user_data;
@@ -431,30 +446,39 @@ static void mod_surrealdb_cdr_handler(switch_event_t *evt)
 	switch_time_t now = switch_time_now();
 	if (st->cb_reset_time && now < st->cb_reset_time) return;
 
-	/* Build a compact CDR JSON from key headers */
+	switch_bool_t bridge = evt->event_id != SWITCH_EVENT_CHANNEL_HANGUP_COMPLETE;
+	const char *table = bridge ? "fs_bridge_event" : st->cfg.cdr_table;
 	cJSON *root = cJSON_CreateObject();
 	if (!root) return;
 
 	#define ADD_S(key, hdr) do { const char *v = switch_event_get_header(evt, hdr); if (v && *v) cJSON_AddStringToObject(root, key, v); } while (0)
 	#define ADD_I(key, hdr) do { const char *v = switch_event_get_header(evt, hdr); if (v && *v) { long long n = atoll(v); cJSON_AddNumberToObject(root, key, (double)n); } } while (0)
 
-	ADD_S("id", "Unique-ID");
-	ADD_S("sip_call_id", "variable_sip_call_id");
-	ADD_S("direction", "Call-Direction");
-	ADD_S("caller_id_number", "Caller-Caller-ID-Number");
-	ADD_S("destination_number", "Caller-Destination-Number");
-	ADD_S("ani", "Caller-ANI");
-	ADD_S("hangup_cause", "Hangup-Cause");
-	ADD_I("start_epoch", "variable_start_epoch");
-	ADD_I("answer_epoch", "variable_answer_epoch");
-	ADD_I("end_epoch", "variable_end_epoch");
-	ADD_I("duration", "variable_duration");
-	ADD_I("billsec", "variable_billsec");
+	if (bridge) {
+		ADD_S("leg_a", "Bridge-A-Unique-ID");
+		ADD_S("leg_b", "Bridge-B-Unique-ID");
+		ADD_I("at_us", "Event-Date-Timestamp");
+		cJSON_AddStringToObject(root, "phase", evt->event_id == SWITCH_EVENT_CHANNEL_BRIDGE ? "start" : "end");
+	} else {
+		if (st->cfg.enable_call_graph) add_call_metadata(root, evt);
+		ADD_S("id", "Unique-ID");
+		ADD_S("sip_call_id", "variable_sip_call_id");
+		ADD_S("direction", "Call-Direction");
+		ADD_S("caller_id_number", "Caller-Caller-ID-Number");
+		ADD_S("destination_number", "Caller-Destination-Number");
+		ADD_S("ani", "Caller-ANI");
+		ADD_S("hangup_cause", "Hangup-Cause");
+		ADD_I("start_epoch", "variable_start_epoch");
+		ADD_I("answer_epoch", "variable_answer_epoch");
+		ADD_I("end_epoch", "variable_end_epoch");
+		ADD_I("duration", "variable_duration");
+		ADD_I("billsec", "variable_billsec");
 
-	/* Channel info */
-	ADD_S("context", "variable_user_context");
-	ADD_S("dialplan", "variable_dialplan");
-	ADD_S("profile", "variable_sofia_profile_name");
+		/* Channel info */
+		ADD_S("context", "variable_user_context");
+		ADD_S("dialplan", "variable_dialplan");
+		ADD_S("profile", "variable_sofia_profile_name");
+	}
 
 	#undef ADD_S
 	#undef ADD_I
@@ -467,7 +491,8 @@ static void mod_surrealdb_cdr_handler(switch_event_t *evt)
 	if (!msg) { free(json); return; }
 	memset(msg, 0, sizeof(*msg));
 	msg->json = json;
-	msg->table = g_mod.cfg.cdr_table ? strdup(g_mod.cfg.cdr_table) : strdup("fs_cdr");
+	msg->table = strdup(table);
+	if (!msg->table) { mod_surrealdb_evtmsg_destroy(&msg); return; }
 
 	if (switch_queue_trypush(st->send_queue, msg) != SWITCH_STATUS_SUCCESS) {
 		unsigned int qsz = switch_queue_size(st->send_queue);
@@ -580,6 +605,18 @@ static void mod_surrealdb_start_event_sink(switch_memory_pool_t *pool)
 		if (switch_event_bind_removable(MOD_SURREALDB_NAME, SWITCH_EVENT_CHANNEL_HANGUP_COMPLETE, SWITCH_EVENT_SUBCLASS_ANY, mod_surrealdb_cdr_handler, &g_mod, &g_mod.event_nodes[g_mod.event_nodes_count]) == SWITCH_STATUS_SUCCESS) {
 			g_mod.event_nodes_count++;
 			switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_INFO, "%s: CDR sink enabled -> table=%s\n", MOD_SURREALDB_NAME, g_mod.cfg.cdr_table);
+			if (g_mod.cfg.enable_call_graph) {
+				const switch_event_types_t ids[] = { SWITCH_EVENT_CHANNEL_BRIDGE, SWITCH_EVENT_CHANNEL_UNBRIDGE };
+				for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
+					if (switch_event_bind_removable(MOD_SURREALDB_NAME, ids[i], SWITCH_EVENT_SUBCLASS_ANY,
+							mod_surrealdb_cdr_handler, &g_mod, &g_mod.event_nodes[g_mod.event_nodes_count]) == SWITCH_STATUS_SUCCESS) {
+						g_mod.event_nodes_count++;
+					} else {
+						switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "%s: cannot bind %s\n",
+							MOD_SURREALDB_NAME, switch_event_name(ids[i]));
+					}
+				}
+			}
 		} else {
 			switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "%s: failed to bind CDR handler\n", MOD_SURREALDB_NAME);
 		}

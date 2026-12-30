@@ -49,8 +49,10 @@
     <!-- Circuit breaker interval after queue full (milliseconds) -->
     <param name="circuit-breaker-ms" value="10000"/>
 
-    <!-- CDR sink: write one row per completed call -->
+    <!-- CDR sink: write one row per completed channel leg -->
     <param name="enable-cdr" value="false"/>
     <param name="cdr-table" value="fs_cdr"/>
+    <!-- Requires enable-cdr; see docs/cdr-graph.md before enabling. -->
+    <param name="enable-call-graph" value="false"/>
   </settings>
 </configuration>

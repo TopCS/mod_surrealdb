@@ -52,6 +52,8 @@ Configuration
 - CDR sink:
   - `enable-cdr=true`, `cdr-table=fs_cdr`.
   - Optional call graph: see `docs/cdr-graph.md` and `examples/cdr_graph.surql`.
+  - For A/B legs, bridge history and transfers, also install `examples/call_graph.surql`
+    and set `enable-call-graph=true`. No generic event subscription is needed.
 
 Commands (SurrealDB -> FreeSWITCH)
 - For embedded LIVE commands, set `enable-commands` to true and configure `command-table` with the real FFI client. Alternatively, run the worker below. Restrict command-table writes to trusted users: they can execute FreeSWITCH commands.
