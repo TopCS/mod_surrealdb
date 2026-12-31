@@ -1,5 +1,8 @@
 # SurrealSwitch Console
 
+See [reports and deployment](../docs/operations.md) for Voice Quality,
+Traffic Analytics, Network Topology and the current release candidate.
+
 Read-only React application. All database traffic goes from the browser to
 SurrealDB over WebSocket. FreeSWITCH does not run the web server or JavaScript.
 

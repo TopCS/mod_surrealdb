@@ -102,4 +102,4 @@ in the ingestion transaction and the module's bounded queue can drop events.
   bridges, with Core-UUID and the capture clock. The snapshot closes absent
   older rows and fences late events. It does not create missing channels;
   replay current state with newer events to restore those. Never send partial lists.
-  The real module does not yet produce authoritative snapshots.
+   The [optional local reconciler](operations.md) produces snapshots outside the module.

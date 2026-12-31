@@ -139,6 +139,16 @@ on demand, from aggregate number pairs to individual conversation timelines.
 Number Intelligence profiles an exact extension or number. Conversation Replay
 reconstructs the recorded channel and bridge sequence without playing audio.
 
+### SurrealSwitch Console preview
+
+![Traffic Analytics with simulated calls](docs/screenshots/analytics.png)
+
+[Overview](docs/screenshots/overview.png) · [Voice Quality](docs/screenshots/quality.png) · [Network Topology](docs/screenshots/topology.png)
+
+See the [console release candidate and operations guide](docs/operations.md)
+for metrics, schema updates, optional offline buffering, reconciliation,
+retention, deployment and test coverage. Screenshots use synthetic traffic.
+
 ## Build
 
 - Prereqs: `libfreeswitch-dev`, `pkg-config`, `cmake`, Rust toolchain (for the FFI helper).
