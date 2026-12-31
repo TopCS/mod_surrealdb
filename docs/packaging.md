@@ -2,12 +2,26 @@
 
 From the repository root, with Docker and Bash on Linux. No FreeSWITCH
 service, compiler, Rust toolchain or SignalWire credentials are needed on
-the build host. Supply an SDK for each desired target. The build never
+the build host. Docker can build the SDK for each release. The build never
 installs packages into the host. Debian 12 (bookworm) and 13 (trixie)
 use Rust 1.96 and Cargo.lock. Native container architecture only. Stretch
 is not a supported target for this pipeline.
 
 ## Choose a FreeSWITCH SDK
+
+**Automatic upstream release** (source). Leave FS_PREFIX and FS_DEBS unset:
+
+```bash
+SUITE=bookworm FS_VERSION=1.10.12 scripts/docker-build-deb.sh
+```
+
+Docker fetches the upstream v1.10.12 archive, builds the core and headers
+without optional modules and checks the SDK version (1.10.12-release).
+The first build needs internet access and disk space for the toolchain.
+Docker caches dependency layers across releases and the SDK per suite and
+version. The output targets an existing /usr/local/freeswitch installation
+with matching metadata, not a distro libfreeswitch1 package. It does not
+install the switch. Custom builds may require the exact local SDK instead.
 
 **Source installation** (prefix). Supply a copy of the target's include/
 and lib/ trees with lib/pkgconfig/freeswitch.pc, built for the target
@@ -33,22 +47,25 @@ SUITE=bookworm FS_DEBS=/opt/sdk/bookworm/1.10.12 FS_VERSION=1.10.12 \
   REVISION=1 scripts/docker-build-deb.sh
 ```
 
-FS_VERSION is the exact pkg-config version, not a download request. It can
-be omitted for a single build to detect the version from the supplied SDK.
-For another FreeSWITCH release, supply the corresponding headers and library.
+With FS_PREFIX or FS_DEBS, FS_VERSION is the exact pkg-config version.
+Omit it for automatic detection from the supplied SDK. With no variables
+the single-build script still uses the local /usr/local/freeswitch prefix.
 Do not relabel an existing SDK. Docker uses a separate Cargo cache volume
 per suite. Use trusted sources and trusted SDKs only.
 
 ## Matrix
 
-Copy packaging/matrix.example to a local file, edit paths and versions and run:
+Run the example directly or pass your own matrix file:
 
 ```bash
 MODULE_VERSION=0.1.0 REVISION=2 JOBS=4 scripts/build-matrix.sh packaging/matrix.example
 ```
 
-Each row specifies suite, pkg-config version, prefix or apt, and an absolute
-SDK directory. Output is under
+Each automatic row contains just suite, release and source, for example
+`bookworm 1.10.12 source`. Use a published numeric release tag without
+the v prefix. Other releases may require different build dependencies.
+For prefix or apt rows, specify the exact SDK version and add an absolute
+SDK directory as the fourth field. Output is under
 `artifacts/<suite>-<mode>-fs<version>/<architecture>/` (override BUILD_DIR).
 Increment REVISION for every modified build, including new runtime package
 revisions with the same pkg-config version. Never replace a published version.

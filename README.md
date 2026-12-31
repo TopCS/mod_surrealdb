@@ -167,11 +167,13 @@ retention, deployment and test coverage. Screenshots use synthetic traffic.
 Build a matched module and real Rust FFI as a single Debian package:
 
 ```bash
-SUITE=bookworm FS_VERSION=1.10.13-dev REVISION=1 scripts/docker-build-deb.sh
+SUITE=bookworm FS_VERSION=1.10.12 REVISION=1 scripts/docker-build-deb.sh
 REVISION=2 scripts/build-matrix.sh packaging/matrix.example
 ```
 
-Debian 12 and 13, source prefixes and packaged FreeSWITCH SDKs are supported.
+With just a release number, Docker downloads the upstream tag and builds and
+caches the FreeSWITCH SDK. No host FreeSWITCH installation is required.
+Debian 12 and 13, custom source prefixes and packaged SDKs are supported.
 See [Docker builds and signed APT channels](docs/packaging.md) before installation.
 
 ## Configuration

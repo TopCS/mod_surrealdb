@@ -5,3 +5,7 @@ if [ ! -r "$pc" ] || [ "$(awk '/^Version:/ {print $2}' "$pc")" != '@FreeSWITCH_V
     echo "Requires FreeSWITCH @FreeSWITCH_VERSION@ installed under /usr/local/freeswitch" >&2
     exit 1
 fi
+if ! grep -Fxq 'modulesdir=/usr/local/freeswitch/mod' "$pc"; then
+    echo "Requires FreeSWITCH modules under /usr/local/freeswitch/mod" >&2
+    exit 1
+fi

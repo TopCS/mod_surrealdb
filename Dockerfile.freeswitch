@@ -1,0 +1,34 @@
+ARG BASE=mod-surrealdb-deb:bookworm
+FROM ${BASE}
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    autoconf automake libtool libtool-bin curl bzip2 libtiff-dev libjpeg-dev \
+    libsndfile1-dev libspeex-dev libldns-dev liblua5.2-dev \
+    libopus-dev libavformat-dev libswscale-dev libvpx-dev libpq-dev uuid-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /tmp/sdk
+ARG JOBS=4
+# FreeSWITCH 1.10 needs PCRE1, no longer packaged in Trixie.
+RUN curl -fsSL --retry 3 https://deb.debian.org/debian/pool/main/p/pcre3/pcre3_8.39.orig.tar.bz2 -o pcre.tar.bz2 \
+    && echo "b858099f82483031ee02092711689e7245586ada49e534a06e678b8ea9549e8b  pcre.tar.bz2" | sha256sum -c - \
+    && tar xjf pcre.tar.bz2 \
+    && (cd pcre-8.39 && ./configure --disable-static --enable-utf --enable-unicode-properties && make -j"$JOBS" && make install) \
+    && rm -rf pcre-8.39 pcre.tar.bz2
+RUN set -eu; for dep in sofia-sip/32d723dd1877f00ac8fa119b2544a97c460593e2 spandsp/d17f57d4229152a73df9e964f5e3981e855a6f21; do \
+    curl -fsSL --retry 3 "https://codeload.github.com/freeswitch/${dep%/*}/tar.gz/${dep#*/}" -o dep.tgz; \
+    mkdir dep; tar xzf dep.tgz --strip-components=1 -C dep; \
+    (cd dep && ./bootstrap.sh && ./configure --disable-static && make -j"$JOBS" && make install); \
+    rm -rf dep dep.tgz; done; ldconfig
+
+ARG FS_VERSION
+RUN curl -fsSL --retry 3 "https://codeload.github.com/signalwire/freeswitch/tar.gz/refs/tags/v${FS_VERSION}" -o fs.tgz \
+    && tar xzf fs.tgz --strip-components=1 \
+    && ./bootstrap.sh -j \
+    && : > modules.conf \
+    && ./configure --with-modinstdir=/usr/local/freeswitch/mod --disable-static --disable-core-odbc --disable-werror --disable-libvpx --disable-libyuv \
+    && grep '^Version:' build/freeswitch.pc
+RUN make -j"$JOBS" core
+RUN make install-libLTLIBRARIES install-library_includeHEADERS install-pkgconfigDATA \
+    && test "$(PKG_CONFIG_PATH=/usr/local/freeswitch/lib/pkgconfig pkg-config --modversion freeswitch)" = "$FS_VERSION-release" \
+    && rm -rf /tmp/sdk
+WORKDIR /src
