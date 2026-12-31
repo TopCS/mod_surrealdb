@@ -1,6 +1,7 @@
 *
 !package*.json
 !src/
+!*.test.mjs
 !index.html
 !tsconfig.json
 !default.conf.template

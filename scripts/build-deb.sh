@@ -8,7 +8,7 @@ arch=$(dpkg --print-architecture)
 jobs=${JOBS:-4}
 out=${OUT_DIR:-/out}
 revision=${REVISION:-1}
-version=${MODULE_VERSION:-0.1.0}
+version=${MODULE_VERSION:-$(<VERSION)}
 [[ $revision =~ ^[1-9][0-9]*$ && $version =~ ^[0-9][a-zA-Z0-9.+~]*$ ]] || exit 2
 prefix=OFF
 deps="libc6 (>= $(getconf GNU_LIBC_VERSION | cut -d' ' -f2)), libgcc-s1, libsqlite3-0"

@@ -1,6 +1,6 @@
 services:
   collector:
-    image: surrealswitch-sip:local
+    image: surrealswitch-sip:${SIP_TAG:-local}
     build: ./cmd/sip-collector
     pull_policy: never
     restart: unless-stopped

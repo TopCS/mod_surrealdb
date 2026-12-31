@@ -4,6 +4,8 @@ COPY package*.json ./
 RUN npm ci
 COPY tsconfig.json index.html ./
 COPY src ./src
+COPY *.test.mjs ./
+RUN node --test *.test.mjs
 RUN VITE_CONSOLE_PROXY=true npm run build
 
 FROM nginx:alpine

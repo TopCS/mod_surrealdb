@@ -171,6 +171,23 @@ retention, deployment and test coverage. Screenshots use synthetic traffic.
 - Install or refresh the FFI library after rebuilding it: `sudo scripts/install-ffi.sh`.
   FreeSWITCH loads `mod_surrealdb.so` and `libsurrealdb_ffi.so` together; stale copies can cause undefined symbol errors at module load.
 
+## Local release
+
+From a clean checkout run `./scripts/release.sh`. The current defaults
+are VERSION 0.1.0 and REVISION 8. Set REVISION to a higher integer for a
+new build, and MATRIX to a source-only matrix file to change targets.
+Requires Bash, Git, Docker with BuildKit, GNU core tools, dpkg-dev,
+apt-utils, gnupg and gpgv. No hosted CI or publishing step is involved.
+
+Output: `artifacts/releases/0.1.0-8/` with packages, checksums, Docker
+image archive, Compose files, schemas, [installation guide](docs/INSTALL.md)
+and [changelog](CHANGELOG.md). Packages are runtime tested and exercised
+through a temporary signed APT repository. Both Docker builds run unit tests.
+Set SIGNING_KEY to an existing full GPG signing fingerprint to also prepare
+the distribution repository. Without it, sign the candidate later with
+`SIGNING_KEY=YOUR_FINGERPRINT scripts/apt-repo.sh artifacts/releases/0.1.0-8/packages build/apt`.
+See [APT staging and updates](docs/packaging.md) to retain earlier versions.
+
 ## Docker
 
 Build a matched module and real Rust FFI as a single Debian package:

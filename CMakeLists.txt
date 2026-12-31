@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.18)
-project(mod_surrealdb VERSION 0.1.0 DESCRIPTION "SurrealDB module for FreeSWITCH (via Rust FFI)" LANGUAGES C)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" MODULE_VERSION LIMIT_COUNT 1)
+project(mod_surrealdb VERSION ${MODULE_VERSION} DESCRIPTION "SurrealDB module for FreeSWITCH (via Rust FFI)" LANGUAGES C)
 
 include(GNUInstallDirs)
 
