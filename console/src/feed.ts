@@ -43,6 +43,10 @@ export interface Leg extends Row {
   duration?: number;
   origin?: string;
   transferred?: boolean;
+  transfers?: { epoch: string; kind: string }[];
+  progress?: number;
+  sip_disposition?: string;
+  sip_status?: string;
   gateway?: string;
   codec?: string;
   mos?: number;

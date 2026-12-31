@@ -1,6 +1,41 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { visibleAt, timeline } from "./src/timeline.ts";
+import { visibleAt, timeline, diagnose, report } from "./src/timeline.ts";
+
+test("Investigation separates setup, progress, answer and transfer", () => {
+  const leg = {
+    uuid: "a",
+    started: 10,
+    progress: 12,
+    answer: 15,
+    ended: 20,
+    sip_disposition: "recv_bye",
+    mos: 3.1,
+    transfers: [{ kind: "att_xfer", epoch: "17" }],
+  };
+  const result = report({ legs: [leg], events: [] });
+  assert.deepEqual(
+    result.timeline.map((e) => e.at),
+    [10, 12, 15, 17, 20],
+  );
+  assert.match(result.timeline[3].title, /Attended transfer/);
+  assert.deepEqual(diagnose(leg), {
+    setupSeconds: 5,
+    progressToAnswerSeconds: 3,
+    connectedSeconds: 5,
+    release: "Peer sent BYE",
+    findings: ["Low MOS: 3.1"],
+  });
+});
+
+test("Missing or impossible timings and hangup causes are not release evidence", () => {
+  const data = diagnose({ started: 2, ended: 3, cause: "NO_ANSWER" });
+  assert.equal(data.release, "Unknown");
+  assert.equal(data.connectedSeconds, null);
+  assert.deepEqual(data.findings, ["NO_ANSWER"]);
+  assert.equal(diagnose({ started: 3, answer: 3 }).setupSeconds, 0);
+  assert.equal(diagnose({ started: 3, answer: 2 }).setupSeconds, null);
+});
 
 test("Bridge intervals, reversed endpoints and backward seeks", () => {
   const data = {

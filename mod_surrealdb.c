@@ -484,6 +484,9 @@ static void mod_surrealdb_cdr_handler(switch_event_t *evt)
 		}
 		ADD_S("id", "Unique-ID");
 		ADD_S("sip_call_id", "variable_sip_call_id");
+		ADD_S("sip_disposition", "variable_sip_hangup_disposition");
+		ADD_S("sip_status", "variable_sip_term_status");
+		ADD_I("progress_epoch", "variable_progress_epoch");
 		ADD_S("direction", "Call-Direction");
 		ADD_S("caller_id_number", "Caller-Caller-ID-Number");
 		ADD_S("destination_number", "Caller-Destination-Number");

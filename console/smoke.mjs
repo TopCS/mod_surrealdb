@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 const browser = await chromium.launch({ channel: "chrome" });
 try {
@@ -21,6 +22,14 @@ try {
   await page.getByText("Channel UUID").waitFor();
   await page.getByText("Open in Graph Explorer").click();
   await page.getByRole("heading", { name: "Timeline" }).waitFor();
+  await page.locator(".leg-track").last().click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Export report" }).click(),
+  ]);
+  const report = JSON.parse(await readFile(await download.path(), "utf8"));
+  assert.equal(report.legs.length, await page.locator(".leg-track").count());
+  assert(report.timeline.length > 0);
   await page
     .getByRole("button", { name: "Communication", exact: true })
     .click();

@@ -14,7 +14,9 @@ import type { Leg } from "./feed";
 import "./explorer.css";
 import { Intelligence } from "./intelligence";
 import { Replay } from "./replay";
+import { Investigation } from "./investigation";
 import {
+  diagnose,
   timeline,
   visibleAt,
   type Conversation,
@@ -459,6 +461,7 @@ export function Explorer({
     });
   }
   const { link, number, leg } = selection;
+  const diagnostic = leg && diagnose(leg);
   const links = result?.links || [];
   const related = links.filter(
     (l) => !number || l.caller === number || l.destination === number,
@@ -614,6 +617,13 @@ export function Explorer({
           </form>
           {error && <p role="alert">{error}</p>}
           {busy && <div role="status">Querying history…</div>}
+          {!communication && conversation && valid ? (
+            <Investigation
+              data={conversation}
+              selected={leg}
+              select={(leg) => pick({ leg })}
+            />
+          ) : null}
           {valid ? (
             <div className="split">
               <div>
@@ -794,11 +804,15 @@ export function Explorer({
                         </div>
                         <div>
                           <dt>Duration</dt>
-                          <dd>{duration(leg.duration || 0)}</dd>
+                          <dd>
+                            {leg.duration == null
+                              ? "Unknown"
+                              : duration(leg.duration)}
+                          </dd>
                         </div>
                         <div>
                           <dt>Cause</dt>
-                          <dd>{leg.cause}</dd>
+                          <dd>{leg.cause || "Unknown"}</dd>
                         </div>
                         <div>
                           <dt>UUID</dt>
@@ -806,6 +820,11 @@ export function Explorer({
                         </div>
                         {leg.transferred && <div>Transfer recorded</div>}
                         {Object.entries({
+                          "SIP release": diagnostic?.release,
+                          "SIP status": leg.sip_status,
+                          "Progress to answer (s)":
+                            diagnostic?.progressToAnswerSeconds,
+                          "Connected (s)": diagnostic?.connectedSeconds,
                           Gateway: leg.gateway,
                           Codec: leg.codec,
                           MOS: leg.mos,

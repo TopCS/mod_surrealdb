@@ -114,6 +114,25 @@ numbers in that database. Use HTTPS and wss:// outside the local lab.
   Only new or updated CDRs are projected. Old modules without core_uuid
   cannot attribute history to a specific server.
 
+## Call Investigation
+
+From History, select a completed leg and open Graph Explorer. Conversation
+shows each leg on a shared time axis. Select a row to inspect release evidence,
+cause, quality and timestamps. Export report downloads JSON with phone numbers,
+UUIDs and event times (Unix seconds; bridge at_us is microseconds). Treat it
+as sensitive call data.
+
+The diagram distinguishes time before answer from connected time, not actual
+ringing or speech. Progress can include early media. Transfer markers require
+a timestamped blind or attended transfer. SIP disposition identifies the
+signaling peer or FreeSWITCH on this leg, not necessarily the person who
+ended the conversation. The timeline is not a SIP packet trace. MOS below
+3.5 and non-normal clearing causes are review flags, not root-cause findings.
+
+For external installations reapply schema/history.surql and upgrade the
+module for SIP disposition, termination status and progress time. Existing
+history is not backfilled. Missing evidence remains unknown.
+
 ## Graph Explorer semantics
 
 The graph is a snapshot. Run again to refresh. Presets use a rolling interval;
