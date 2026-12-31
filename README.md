@@ -133,7 +133,9 @@ The [real-time schema and traffic simulator](docs/realtime.md) run independently
 of FreeSWITCH. Test live channels, bridges, read-only subscriptions and completed
 conversation graphs against a disposable SurrealDB instance.
 The [SurrealSwitch Console](console/README.md) runs separately from FreeSWITCH
-and connects directly to SurrealDB using a read-only viewer account.
+and connects directly to SurrealDB using a read-only viewer account. Overview
+and Live calls track current activity. Graph Explorer queries historical CDRs
+on demand, from aggregate number pairs to individual conversation timelines.
 
 ## Build
 

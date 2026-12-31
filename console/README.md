@@ -48,13 +48,36 @@ numbers in that database. Use HTTPS and wss:// outside the local lab.
   Changing node or reconnecting resets samples. Nodes without a heartbeat
   within 90 seconds are excluded from live counts.
 - Live calls groups counters by core and call UUID; each table row is a channel.
-- Live graph shows each leg and observed open bridges. Select a leg for details.
+- Graph Explorer queries the database on demand, independently of the live
+  history window. Communication groups completed legs by caller and dialed
+  number. Select a node for incoming/outgoing counts or a pair for its latest
+  50 calls. Select a call to open Conversation, or open it directly from
+  History. Export the graph as PNG from the graph toolbar.
 - History keeps the latest 500 completed legs and 1,000 bridge observations
   across all nodes. Filtering applies within this window. The detail graph
   uses origin links and bridge starts; the list includes bridge ends. A
   transfer flag indicates recorded history, not a confirmed transfer.
   Only new or updated CDRs are projected. Old modules without core_uuid
   cannot attribute history to a specific server.
+
+## Graph Explorer semantics
+
+The graph is a snapshot. Run again to refresh. Presets use a rolling interval;
+custom dates use browser local time and include the final minute. Filters apply
+to individual legs by end time, direction, duration in seconds, number substring
+and exact hangup cause. Missing endpoints are excluded. Each directed pair
+counts distinct (core, call UUID) groups. Leg time sums durations, including
+overlaps and ringing, not answered talk time. The same conversation may
+contribute to several pairs. The graph shows the top 100 pairs by volume;
+node totals cover only the displayed pairs. All nodes combines matching phone
+numbers across switches. Select one switch if extensions overlap.
+
+Conversation retrieves all recorded legs of the selected group, including
+those outside the initial filters. Dashed edges show origination and green
+edges show recorded bridge starts. The timeline includes observed starts and
+ends; missing events are not reconstructed. A manual lookup requires the
+group UUID, not a SIP Call-ID. Historical coverage starts when the history
+projection was installed.
 
 Subscribers are established before reading the snapshot. On disconnection the
 console marks the last view as stale and retries. This cannot recover events

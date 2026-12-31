@@ -25,7 +25,8 @@ import { Traffic, States, Graph, label, colors, type Sample } from "./visuals";
 import "@fontsource-variable/inter";
 import "./style.css";
 
-const pages = ["Overview", "Live calls", "Live graph", "History"];
+import { Explorer } from "./explorer";
+const pages = ["Overview", "Live calls", "Graph Explorer", "History"];
 const icons = [LayoutDashboard, PhoneCall, Workflow, History];
 const time = (n: number) => new Date(n).toLocaleTimeString("en-GB");
 function Connection({ onLogin }: { onLogin: (l: Login) => void }) {
@@ -67,7 +68,8 @@ function App() {
   const [login, setLogin] = useState<Login | null>(
     defaults.pass ? defaults : null,
   );
-  const { data, status } = useFeed(login);
+  const { data, status, reader } = useFeed(login);
+  const [seed, setSeed] = useState<Leg | null>(null);
   const [page, setPage] = useState(0);
   const [node, setNode] = useState("");
   const [query, search] = useState("");
@@ -119,6 +121,7 @@ function App() {
     .filter((e) => related.some((l) => e.pair.includes(l.uuid)))
     .sort((a, b) => a.at_us - b.at_us);
   function reset() {
+    setSeed(null);
     search("");
     filter("");
     open(null);
@@ -291,15 +294,12 @@ function App() {
             </>
           )}
           {page === 2 ? (
-            <section>
-              <header>
-                <h2>Channel topology</h2>
-                <span>
-                  {channels.length} channels · {bridges.length} bridges
-                </span>
-              </header>
-              <Graph legs={channels} edges={bridges} open={open} />
-            </section>
+            <Explorer
+              key={node}
+              reader={reader}
+              core={nodes.find((n) => n.id === node)?.core}
+              seed={seed}
+            />
           ) : (
             <section className="table">
               <header>
@@ -473,6 +473,17 @@ function App() {
                         ),
                     )}
                   </dl>
+                  {page === 3 && (
+                    <button
+                      className="link"
+                      onClick={() => {
+                        navigate(2);
+                        setSeed(details);
+                      }}
+                    >
+                      Open in Graph Explorer <ArrowUpRight />
+                    </button>
+                  )}
                   <h2>Related legs</h2>
                   <Graph
                     legs={related}

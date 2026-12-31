@@ -19,9 +19,23 @@ try {
   await page.getByRole("button", { name: "History" }).click();
   await page.locator("tbody tr").first().click();
   await page.getByText("Channel UUID").waitFor();
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Live graph" }).click();
-  await page.getByText(/[1-9] bridges/).waitFor();
+  await page.getByText("Open in Graph Explorer").click();
+  await page.getByRole("heading", { name: "Timeline" }).waitFor();
+  await page
+    .getByRole("button", { name: "Communication", exact: true })
+    .click();
+  await page.getByText("Top connections").waitFor();
+  await page.getByPlaceholder("Any number").fill("nonexistent-number");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page.getByText("No matching connections").waitFor();
+  await page.getByTitle("Reset filters").click();
+  await page.locator(".inspector .leg").first().click();
+  await page.getByText("View calls").click();
+  await page.locator(".inspector .leg").first().click();
+  await page.getByRole("heading", { name: "Timeline" }).waitFor();
+  await page
+    .getByRole("button", { name: "Communication", exact: true })
+    .click();
   for (const width of [1360, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.waitForFunction(() =>

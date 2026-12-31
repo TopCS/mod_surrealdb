@@ -39,6 +39,7 @@ export interface Leg extends Row {
   ended?: number;
   duration?: number;
   origin?: string;
+  transferred?: boolean;
   core?: string;
 }
 export interface Bridge extends Row {
@@ -73,10 +74,12 @@ const tables = Object.keys(queries) as Collection[];
 type Raw = Record<string, unknown>;
 
 export function useFeed(login: Login | null) {
+  const [reader, setReader] = useState<Surreal | null>(null);
   const [data, setData] = useState<Data>(empty);
   const [status, setStatus] = useState("Connecting");
   useEffect(() => {
     setData(empty);
+    setReader(null);
     if (!login) return;
     let disposed = false,
       db: Surreal | undefined,
@@ -189,6 +192,7 @@ export function useFeed(login: Login | null) {
         events.splice(0).forEach((e) => e());
         ready = true;
         publish();
+        setReader(client);
         setStatus("Live");
         renew = window.setTimeout(restart, 55 * 60 * 1000);
       } catch (error) {
@@ -209,5 +213,5 @@ export function useFeed(login: Login | null) {
       void db?.close().catch(() => {});
     };
   }, [login]);
-  return { data, status };
+  return { data, status, reader };
 }
