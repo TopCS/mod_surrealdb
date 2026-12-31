@@ -1,7 +1,7 @@
 -- Publish only the fields needed for read-only conversation inspection.
 DEFINE TABLE IF NOT EXISTS fs_history PERMISSIONS FOR select WHERE record::tb($auth) = "fs_viewer";
 DEFINE INDEX IF NOT EXISTS recent_history ON fs_history FIELDS ended;
-DEFINE EVENT IF NOT EXISTS fs_project_history ON fs_cdr THEN {
+DEFINE EVENT OVERWRITE fs_project_history ON fs_cdr THEN {
     IF $event = "DELETE" {
         DELETE type::record("fs_history", record::id($before.id));
     } ELSE {
@@ -14,6 +14,10 @@ DEFINE EVENT IF NOT EXISTS fs_project_history ON fs_cdr THEN {
             caller: $after.caller_id_number, destination: $after.destination_number,
             direction: $after.direction, cause: $after.hangup_cause,
             started: $after.start_epoch, ended: $after.end_epoch, duration: $after.duration,
+            answer: $after.answer_epoch, billsec: $after.billsec,
+            gateway: $after.gateway, codec: $after.codec, mos: $after.mos,
+            loss_rate: $after.loss_rate, jitter_max_variance: $after.jitter_max_variance,
+            pdd_ms: $after.pdd_ms, rtt_ms: $after.rtt_ms,
             core: $after.core_uuid,
             transferred: !!$after.transfer_history
         };

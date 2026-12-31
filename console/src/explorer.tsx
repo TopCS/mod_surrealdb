@@ -78,7 +78,12 @@ function elements(links: Link[], conversation?: Conversation) {
           title:
             (l.destination || "Unknown") + "\n" + duration(l.duration ?? 0),
           size: 86,
-          color: l.transferred ? "#8757bd" : "#127c76",
+          color:
+            l.mos != null && l.mos > 0 && l.mos < 3.5
+              ? "#bb472f"
+              : l.transferred
+                ? "#8757bd"
+                : "#127c76",
           leg: l,
         },
         position: {
@@ -648,6 +653,10 @@ export function Explorer({
                         <i style={{ background: "#8757bd" }} />
                         Transfer recorded
                       </span>
+                      <span>
+                        <i style={{ background: "#bb472f" }} />
+                        MOS &lt; 3.5
+                      </span>
                     </>
                   )}
                 </div>
@@ -796,6 +805,24 @@ export function Explorer({
                           <dd>{leg.uuid}</dd>
                         </div>
                         {leg.transferred && <div>Transfer recorded</div>}
+                        {Object.entries({
+                          Gateway: leg.gateway,
+                          Codec: leg.codec,
+                          MOS: leg.mos,
+                          "Loss rate": leg.loss_rate,
+                          "Jitter variance": leg.jitter_max_variance,
+                          "RTT (ms)": leg.rtt_ms,
+                          "PDD (ms)": leg.pdd_ms,
+                          "Billed (s)": leg.billsec,
+                        }).map(
+                          ([label, v]) =>
+                            v != null && (
+                              <div key={label}>
+                                <dt>{label}</dt>
+                                <dd>{v}</dd>
+                              </div>
+                            ),
+                        )}
                       </dl>
                     )}
                     <h2>Timeline</h2>

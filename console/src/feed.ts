@@ -40,6 +40,15 @@ export interface Leg extends Row {
   duration?: number;
   origin?: string;
   transferred?: boolean;
+  gateway?: string;
+  codec?: string;
+  mos?: number;
+  loss_rate?: number;
+  jitter_max_variance?: number;
+  rtt_ms?: number;
+  pdd_ms?: number;
+  answer?: number;
+  billsec?: number;
   core?: string;
 }
 export interface Bridge extends Row {

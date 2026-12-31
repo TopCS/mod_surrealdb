@@ -72,6 +72,27 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
+  await page.setViewportSize({ width: 1360, height: 880 });
+  for (const [name, title] of [
+    ["Traffic Analytics", "Peak CPS"],
+    ["Voice Quality", "Mean MOS"],
+    ["Network Topology", "channels"],
+  ]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await page.locator(".report").getByText(title).first().waitFor();
+    if (name === "Voice Quality") {
+      const csv = page.waitForEvent("download");
+      await page.getByTitle("Export CSV").click();
+      assert.equal((await csv).suggestedFilename(), "surrealswitch-legs.csv");
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await page.setViewportSize({ width: 1360, height: 880 });
+  }
   assert.deepEqual(errors, []);
   console.log("Console smoke test passed");
 } finally {

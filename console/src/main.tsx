@@ -19,6 +19,9 @@ import {
   LogOut,
   Menu,
   Activity,
+  Network,
+  ChartNoAxesCombined,
+  AudioWaveform,
 } from "lucide-react";
 import { defaults, useFeed, type Login, type Leg } from "./feed";
 import { Traffic, States, Graph, label, colors, type Sample } from "./visuals";
@@ -26,8 +29,25 @@ import "@fontsource-variable/inter";
 import "./style.css";
 
 import { Explorer } from "./explorer";
-const pages = ["Overview", "Live calls", "Graph Explorer", "History"];
-const icons = [LayoutDashboard, PhoneCall, Workflow, History];
+import { Reports, Topology } from "./reports";
+const pages = [
+  "Overview",
+  "Live calls",
+  "Graph Explorer",
+  "History",
+  "Voice Quality",
+  "Traffic Analytics",
+  "Network Topology",
+];
+const icons = [
+  LayoutDashboard,
+  PhoneCall,
+  Workflow,
+  History,
+  AudioWaveform,
+  ChartNoAxesCombined,
+  Network,
+];
 const time = (n: number) => new Date(n).toLocaleTimeString("en-GB");
 function Connection({ onLogin }: { onLogin: (l: Login) => void }) {
   const [form, set] = useState({ ...defaults, pass: "" });
@@ -293,7 +313,27 @@ function App() {
               </div>
             </>
           )}
-          {page === 2 ? (
+          {page === 6 ? (
+            <Topology
+              nodes={nodes.filter((n) => !node || n.id === node)}
+              online={online}
+              legs={channels}
+              history={history}
+              bridges={bridges}
+            />
+          ) : page >= 4 ? (
+            <Reports
+              key={node + page}
+              reader={reader}
+              nodes={nodes}
+              core={nodes.find((n) => n.id === node)?.core}
+              quality={page === 4}
+              inspect={(l) => {
+                navigate(2);
+                setSeed(l);
+              }}
+            />
+          ) : page === 2 ? (
             <Explorer
               key={node}
               reader={reader}

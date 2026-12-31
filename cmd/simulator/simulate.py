@@ -84,9 +84,12 @@ def scenario(node, transfer=False, failed=False, number=100):
     caller = str(number)
     numbers = {a: str(number + 100), b: str(number + 101), c: str(number + 202)}
     started = {}
+    answered = {}
 
     def channel(kind, leg, **fields):
         data = node.event("CHANNEL_" + kind, leg, **fields)
+        if kind == "ANSWER":
+            answered[leg] = int(time.time())
         if kind == "CREATE":
             started[leg] = int(time.time())
             data.update({"Channel-Call-UUID": a, "Caller-Caller-ID-Number": caller,
@@ -122,6 +125,13 @@ def scenario(node, transfer=False, failed=False, number=100):
         cdr = dict(id=leg, core_uuid=node.core, call_uuid=a, caller_id_number=caller, destination_number=numbers[leg],
                    context=node.name, direction="inbound" if leg == a else "outbound",
                    start_epoch=started[leg], end_epoch=end, duration=end-started[leg], hangup_cause=cause)
+        sample = number + legs.index(leg)
+        cdr.update(gateway=f"carrier-{sample % 3 + 1}", pdd_ms=180 + sample % 7 * 90,
+                   answer_epoch=answered.get(leg, 0), billsec=end-answered.get(leg, end))
+        if leg in answered:
+            cdr.update(codec=["PCMA", "PCMU", "OPUS"][sample % 3],
+                       mos=round(4.5 - sample % 9 * .19, 2), loss_rate=sample % 6 / 200,
+                       jitter_max_variance=sample % 12 * 1.5, rtt_ms=22 + sample % 10 * 8)
         if leg != a:
             cdr["originating_leg_uuid"] = a
         elif transfer and not failed:
