@@ -67,7 +67,10 @@ SELECT node, call_uuid, count() AS legs FROM fs_channel WHERE active GROUP BY no
 Group active channels by (node, call_uuid) in the client. This is a grouping
 hint, not a billing count. Bridge edges use sorted UUID pairs, not caller
 direction. A bridge may precede either channel. Only the three projections
-are exposed by this schema to viewers, not raw events, CDRs or credentials.
+are exposed by realtime.surql to viewers, not raw events, CDRs or credentials.
+The simulator also installs [history.surql](../schema/history.surql) for
+the [browser console](../console/README.md), adding two sanitized history
+projections. Set SIM_VIEWER_PASSWORD before starting to provision a lab viewer.
 
 ## FreeSWITCH input and limits
 

@@ -131,7 +131,9 @@ A call can become part of a broader knowledge graph connecting customers, conver
 
 The [real-time schema and traffic simulator](docs/realtime.md) run independently
 of FreeSWITCH. Test live channels, bridges, read-only subscriptions and completed
-conversation graphs against a disposable SurrealDB instance. No web UI is included yet.
+conversation graphs against a disposable SurrealDB instance.
+The [SurrealSwitch Console](console/README.md) runs separately from FreeSWITCH
+and connects directly to SurrealDB using a read-only viewer account.
 
 ## Build
 

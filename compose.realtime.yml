@@ -1,5 +1,12 @@
 name: surrealswitch-dev
 services:
+  console:
+    profiles: [web]
+    image: nginx:alpine
+    ports:
+      - "127.0.0.1:${CONSOLE_PORT:-8080}:80"
+    volumes:
+      - ./console/dist:/usr/share/nginx/html:ro
   db:
     image: surrealdb/surrealdb:v4.1.6
     command: start --bind 0.0.0.0:8000 memory
@@ -14,6 +21,7 @@ services:
     environment:
       <<: *credentials
       SURREALDB_URL: http://db:8000
+      SIM_VIEWER_PASSWORD: ${SIM_VIEWER_PASSWORD:-}
       PYTHONDONTWRITEBYTECODE: "1"
     volumes:
       - ./cmd/simulator:/app/cmd/simulator:ro
