@@ -30,11 +30,18 @@ def wait(probe, seconds=25):
 
 
 def test(module, root):
+    stress = os.getenv("TEST_MODE") == "stress"
+    sofia = ""
+    if stress:
+        from sip_load import profile, traffic
+        sofia = profile
     esl, dbport = port(), port()
     secret = secrets.token_hex(16)
     os.environ.update(SURREAL_USER="test", SURREAL_PASS=secret, SURREALDB_URL=f"http://127.0.0.1:{dbport}")
     db = Database()
     mods = Path(os.getenv("FS_MOD_DIR", "/usr/local/freeswitch/mod"))
+    if stress:
+        (root / "mod_sofia.so").symlink_to(mods / "mod_sofia.so")
     for name in ("console", "commands", "event_socket", "loopback", "dptools", "dialplan_xml"):
         (root / f"mod_{name}.so").symlink_to(mods / f"mod_{name}.so")
     (root / "mod_surrealdb.so").symlink_to(module.resolve())
@@ -44,10 +51,12 @@ def test(module, root):
     spool = root / "pending.db"
     (root/"freeswitch.xml").write_text(f"""
 <document type="freeswitch/xml"><section name="configuration">
-<configuration name="switch.conf"><settings><param name="max-sessions" value="50"/></settings></configuration>
+{sofia}
+<configuration name="switch.conf"><settings><param name="max-sessions" value="100"/></settings></configuration>
 <configuration name="modules.conf"><modules>
 <load module="mod_console"/><load module="mod_commands"/><load module="mod_dptools"/><load module="mod_dialplan_xml"/>
 <load module="mod_loopback"/><load module="mod_event_socket"/><load module="mod_surrealdb"/>
+{'<load module="mod_sofia"/>' if stress else ''}
 </modules></configuration>
 <configuration name="event_socket.conf"><settings>
 <param name="listen-ip" value="127.0.0.1"/><param name="listen-port" value="{esl}"/>
@@ -61,7 +70,7 @@ def test(module, root):
 <param name="event-filter" value="CHANNEL_CREATE,CHANNEL_ANSWER,CHANNEL_HANGUP_COMPLETE"/>
 </settings></configuration></section>
 <section name="dialplan"><context name="default"><extension name="test"><condition>
-<action application="answer"/><action application="sleep" data="1000"/>
+<action application="answer"/><action application="sleep" data="{10000 if stress else 1000}"/>
 </condition></extension></context></section></document>""")
 
     def cli(cmd):
@@ -98,6 +107,30 @@ def test(module, root):
     proc = begin()
     try:
         wait(lambda: "true" in cli("module_exists mod_surrealdb"))
+        if stress:
+            wait(lambda: "RUNNING" in cli("sofia status"))
+            server = start_db()
+            db.setup()
+            calls = traffic(root, proc, "online")
+            wait(lambda: pending() == 0 and len(db.sql("SELECT id FROM fs_cdr")) == calls, 90)
+            check_graph(calls)
+            server.terminate()
+            server.wait(timeout=20)
+            offline = time.monotonic()
+            calls += traffic(root, proc, "offline")
+            outage = int(os.getenv("OUTAGE_SECONDS", "30"))
+            time.sleep(max(0, offline + outage - time.monotonic()))
+            backlog = pending()
+            print("Offline seconds:", round(time.monotonic() - offline, 2), "pending:", backlog)
+            assert backlog > 0
+            recovery = time.monotonic()
+            server = start_db()
+            wait(lambda: pending() == 0, 180)
+            print("Drain seconds:", round(time.monotonic() - recovery, 2))
+            check_graph(calls)
+            assert len(db.sql("SELECT id FROM fs_events")) == calls * 3
+            assert proc.poll() is None
+            return
         print("Isolated module loaded with DB offline")
         assert "+OK" in cli("originate loopback/101/default &sleep(500)")
         wait(lambda: pending() >= 4)

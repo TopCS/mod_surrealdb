@@ -42,6 +42,13 @@ ENV PATH="/usr/local/freeswitch/bin:${PATH}" LD_LIBRARY_PATH=/usr/local/freeswit
 WORKDIR /src
 ENTRYPOINT ["bash"]
 
+FROM runtime AS stress
+RUN apt-get update && apt-get install -y --no-install-recommends sip-tester \
+    && rm -rf /var/lib/apt/lists/* \
+    && cd /tmp/sdk/src/mod/endpoints/mod_sofia \
+    && make -j"$JOBS" mod_sofia.la \
+    && install -m 755 .libs/mod_sofia.so /usr/local/freeswitch/mod/
+
 FROM core AS sdk
 RUN make install-libLTLIBRARIES install-library_includeHEADERS install-pkgconfigDATA \
     && test "$(PKG_CONFIG_PATH=/usr/local/freeswitch/lib/pkgconfig pkg-config --modversion freeswitch)" = "$FS_VERSION-release" \

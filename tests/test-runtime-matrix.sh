@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 matrix=${1:-packaging/matrix.example}
+mode=${2:-runtime}
+[[ $mode == runtime || $mode == stress ]] || exit 2
 tested=0
 while read -r suite version kind extra || [[ -n $suite ]]; do
     [[ -z $suite || $suite == \#* ]] && continue
@@ -17,15 +19,15 @@ while read -r suite version kind extra || [[ -n $suite ]]; do
             package=$(realpath "$file")
         fi
     done
-    image="ss-runtime:$suite-$version"
-    docker build --target runtime -t "$image" --build-arg BASE="mod-surrealdb-deb:$suite" \
+    image="ss-$mode:$suite-$version"
+    docker build --target "$mode" -t "$image" --build-arg BASE="mod-surrealdb-deb:$suite" \
         --build-arg FS_VERSION="$version" --build-arg JOBS="${JOBS:-4}" - < Dockerfile.freeswitch
     docker run --rm --network none -v "$PWD:/src:ro" -v "$package:/module.deb:ro" \
-        -e FS_TEST_LOCAL_DB=1 "$image" -ec '
+        -e FS_TEST_LOCAL_DB=1 -e TEST_MODE="$mode" -e CPS -e CALLS -e OUTAGE_SECONDS "$image" -ec '
         dpkg -i /module.deb
         python3 -Bu tests/test_freeswitch.py /usr/local/freeswitch/mod/mod_surrealdb.so
     '
-    echo "Runtime OK: $target $latest"
+    echo "$mode OK: $target $latest"
     ((tested+=1))
 done < "$matrix"
 ((tested > 0))

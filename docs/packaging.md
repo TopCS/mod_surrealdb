@@ -151,3 +151,27 @@ CDR and graph links, publication, malformed input, active channel snapshots,
 module reload and a database restart while FreeSWITCH continues running.
 The three loopback calls produce six legs. These checks do not cover external
 SIP trunks, media quality or production load.
+
+## SIPp load and outage test
+
+After building the same packages, run:
+
+```bash
+bash tests/test-runtime-matrix.sh packaging/matrix.example stress
+```
+
+The stress image adds Debian's sip-tester and mod_sofia. The SIP listener
+accepts unauthenticated calls on loopback only inside the isolated container.
+SIPp places 100 two-second calls at a target of 10 calls/s with SurrealDB up,
+then repeats the workload during a 30-second outage. The database stays down
+until the offline workload finishes even if it runs longer. To change the
+workload, set CALLS (1..1000 per phase), CPS (1..25), and OUTAGE_SECONDS
+(minimum downtime). SIPp caps simultaneous calls at 80.
+
+The console shows SIPp's average rate over the whole run including final
+hangups, peak concurrent calls, INVITE-to-200 response p50/p95 in ms,
+FreeSWITCH process lifetime peak RSS in MiB, SQLite backlog and seconds from
+database restart request until the spool empties. The test requires all calls
+to succeed, one CDR with graph links and three events per call in aggregate.
+Recovery runs without new calls. This is a local signaling test, not an RTP
+benchmark, leak test or sustained capacity estimate.
