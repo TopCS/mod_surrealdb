@@ -1,0 +1,7 @@
+*
+!package*.json
+!src/
+!index.html
+!tsconfig.json
+!default.conf.template
+!15-upstream.envsh

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Docker's embedded DNS does not consult the container's extra_hosts.
+case "$DB_SCHEME" in http|https) ;; *) exit 1 ;; esac
+case "$DB_HOST" in ''|*[!a-zA-Z0-9._-]*) exit 1 ;; esac
+case "$DB_PORT" in ''|*[!0-9]*) exit 1 ;; esac
+DB_ADDRESS=$DB_HOST
+if [ "$DB_HOST" = host.docker.internal ]; then
+    DB_ADDRESS=$(awk '$2 == "host.docker.internal" {print $1; exit}' /etc/hosts)
+    test -n "$DB_ADDRESS"
+fi
+export DB_ADDRESS

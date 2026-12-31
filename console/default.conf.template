@@ -1,0 +1,17 @@
+server {
+    listen 80;
+    root /usr/share/nginx/html;
+    location = /rpc {
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        set $backend "${DB_ADDRESS}:${DB_PORT}";
+        proxy_pass ${DB_SCHEME}://$backend;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_ssl_server_name on;
+        proxy_ssl_name ${DB_HOST};
+        proxy_ssl_verify on;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        proxy_read_timeout 1h;
+    }
+}

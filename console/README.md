@@ -6,6 +6,57 @@ Traffic Analytics, Network Topology and the current release candidate.
 Read-only React application. All database traffic goes from the browser to
 SurrealDB over WebSocket. FreeSWITCH does not run the web server or JavaScript.
 
+## Docker deployment
+
+Run from the repository root with Docker Compose. Both modes build the same
+image locally from the npm lockfile. Nginx serves the application and proxies
+WebSocket requests at /rpc. No Node installation or CI service is required.
+
+### Standalone
+
+For a new database, create a private .env file once (do not overwrite existing
+credentials). For example, in a shell without an existing .env:
+
+```sh
+(umask 077; set -C; printf 'SURREAL_PASS=%s\nVIEWER_PASSWORD=%s\n' \
+  "$(openssl rand -hex 32)" "$(openssl rand -hex 24)" > .env)
+docker compose up -d --build
+```
+
+Open http://127.0.0.1:8080 and use viewer with VIEWER_PASSWORD from .env.
+Do not use the admin password in the browser. The database starts empty;
+no simulated calls are inserted. The module can connect from the host at
+127.0.0.1:8000, namespace test, database test. Provision a separate writer
+for FreeSWITCH. Set CONSOLE_PORT and SURREAL_PORT to change the host ports.
+
+The init job reapplies the repository schema and sets the viewer password
+on each run. Changing SURREAL_PASS does not rotate an existing admin account.
+Keep .env private and back up the data before upgrading. `docker compose down`
+preserves the RocksDB volume; do not use -v unless deleting the database.
+Repeat the build command after updating sources.
+
+### External
+
+For an existing installation with the schema and viewer already provisioned:
+
+```sh
+DB_HOST=db.example.org DB_PORT=443 DB_SCHEME=https \
+  docker compose -f compose.external.yml up -d --build
+```
+
+Only the console starts. No schema writes, root password or local database
+are required. Use a host name reachable from the container, without a path.
+The defaults are host.docker.internal, 8000 and http. A database bound only
+to the host's loopback interface is not reachable over the Docker gateway.
+For HTTPS the certificate must be trusted by the image and match DB_HOST.
+Enter the existing namespace, database and viewer at login. Stop with
+`docker compose -f compose.external.yml down`.
+
+The web port binds to localhost. For remote use put a TLS reverse proxy
+in front of it with WebSocket upgrades enabled for /rpc. The login URL
+automatically uses wss on HTTPS. Restrict access to trusted clients: /rpc
+forwards database RPC, and authorization depends on SurrealDB permissions.
+
 ## Local lab
 
 Use Node 24, npm and Docker Compose. From the repository root:

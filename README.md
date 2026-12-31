@@ -127,6 +127,13 @@ A call can become part of a broader knowledge graph connecting customers, conver
 - Follow the server upgrade guide at https://surrealdb.com/docs before switching production data.
 - Rebuild the real FFI library and the worker with their respective Cargo.lock files. Test publish and LIVE against your target server before deployment.
 
+## SurrealSwitch Console deployment
+
+The FreeSWITCH module ships as a Debian package. The console runs separately
+as a locally built Docker image. Choose [standalone with persistent SurrealDB
+or an external database](console/README.md#docker-deployment). Neither mode
+installs a web service inside FreeSWITCH.
+
 ## Real-time development lab
 
 The [real-time schema and traffic simulator](docs/realtime.md) run independently

@@ -1,0 +1,49 @@
+name: surrealswitch
+services:
+  console:
+    extends:
+      file: compose.external.yml
+      service: console
+    environment:
+      DB_HOST: db
+      DB_PORT: "8000"
+      DB_SCHEME: http
+    depends_on:
+      init:
+        condition: service_completed_successfully
+  storage:
+    image: alpine:3.22
+    command: ["chown", "65532:65532", "/data"]
+    volumes:
+      - data:/data
+  db:
+    image: surrealdb/surrealdb:v4.1.6
+    user: "65532:65532"
+    command: start --bind 0.0.0.0:8000 rocksdb:///data/traffic
+    restart: unless-stopped
+    depends_on:
+      storage:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${SURREAL_PORT:-8000}:8000"
+    volumes:
+      - data:/data
+    environment: &credentials
+      SURREAL_USER: admin
+      SURREAL_PASS: ${SURREAL_PASS:?Set SURREAL_PASS}
+  init:
+    image: python:3.12-slim
+    depends_on: [db]
+    working_dir: /app
+    command: python -B scripts/init-console.py
+    environment:
+      <<: *credentials
+      SURREALDB_URL: http://db:8000
+      VIEWER_PASSWORD: ${VIEWER_PASSWORD:?Set VIEWER_PASSWORD}
+    volumes:
+      - ./scripts/init-console.py:/app/scripts/init-console.py:ro
+      - ./cmd/simulator:/app/cmd/simulator:ro
+      - ./schema:/app/schema:ro
+      - ./examples:/app/examples:ro
+volumes:
+  data:

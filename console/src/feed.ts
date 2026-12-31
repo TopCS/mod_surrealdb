@@ -8,11 +8,14 @@ export interface Login {
   login: string;
   pass: string;
 }
+const proxied = import.meta.env.VITE_CONSOLE_PROXY === "true";
 export const defaults: Login = {
-  url: import.meta.env.VITE_DB_URL || "ws://127.0.0.1:18000/rpc",
-  namespace: "simulation",
-  database: "traffic",
-  login: "lab",
+  url: proxied
+    ? `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/rpc`
+    : import.meta.env.VITE_DB_URL || "ws://127.0.0.1:18000/rpc",
+  namespace: proxied ? "test" : "simulation",
+  database: proxied ? "test" : "traffic",
+  login: proxied ? "viewer" : "lab",
   pass: import.meta.env.DEV ? import.meta.env.VITE_LAB_PASSWORD || "" : "",
 };
 type Clock = [number, number];

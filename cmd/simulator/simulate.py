@@ -3,6 +3,7 @@ import argparse
 import base64
 import json
 import os
+import re
 from pathlib import Path
 import time
 import urllib.error
@@ -11,14 +12,18 @@ from uuid import uuid4
 
 
 class Database:
-    def __init__(self):
+    def __init__(self, namespace="simulation", database="traffic"):
+        if not all(re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", name) for name in (namespace, database)):
+            raise ValueError("Invalid database identifier")
+        self.namespace = namespace
+        self.database = database
         self.url = os.environ["SURREALDB_URL"].rstrip("/")
         credentials = os.environ["SURREAL_USER"] + ":" + os.environ["SURREAL_PASS"]
         self.headers = {
             "Accept": "application/json",
             "Authorization": "Basic " + base64.b64encode(credentials.encode()).decode(),
-            "Surreal-NS": "simulation",
-            "Surreal-DB": "traffic",
+            "Surreal-NS": namespace,
+            "Surreal-DB": database,
         }
 
     def request(self, path, body, headers=None):
@@ -39,7 +44,8 @@ class Database:
     def setup(self):
         for attempt in range(30):
             try:
-                self.sql("DEFINE NAMESPACE IF NOT EXISTS simulation; DEFINE DATABASE IF NOT EXISTS traffic;")
+                self.sql(f"DEFINE NAMESPACE IF NOT EXISTS {self.namespace}; "
+                         f"DEFINE DATABASE IF NOT EXISTS {self.database};")
                 break
             except urllib.error.URLError:
                 if attempt == 29:
