@@ -139,6 +139,8 @@ installs a web service inside FreeSWITCH.
 The [real-time schema and traffic simulator](docs/realtime.md) run independently
 of FreeSWITCH. Test live channels, bridges, read-only subscriptions and completed
 conversation graphs against a disposable SurrealDB instance.
+See [Incident Center and Relationship Intelligence](console/README.md#incident-center-and-relationship-intelligence)
+and [optional SIP Ladder](console/README.md#optional-sip-ladder).
 The [SurrealSwitch Console](console/README.md) runs separately from FreeSWITCH
 and connects directly to SurrealDB using a read-only viewer account. Overview
 and Live calls track current activity. Graph Explorer queries historical CDRs

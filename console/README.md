@@ -136,6 +136,53 @@ Transfer paths infer destination order from distinct leg start times only
 when a transfer was recorded. A repeated non-adjacent destination is a
 possible loop, not proof: parallel dialing and partial windows can mislead.
 
+## Optional SIP Ladder
+
+Capture is off by default. No extra FreeSWITCH module or CDR callback is
+needed. Enabling capture makes Sofia copy SIP messages to a UDP socket;
+this is not free. Enable only on the profile being investigated. HEP packets
+can contain unredacted credentials and SDP before the collector filters them.
+Keep UDP 9060 on a trusted local machine, never expose it publicly.
+
+Apply the current schema/history.surql before capturing. Use a dedicated
+existing HTTP RPC writer authorized to insert and delete fs_sip records.
+Set SIP_DB_USER and SIP_DB_PASS in the private .env. Defaults are
+SIP_DB_URL=http://db:8000, SIP_NS=test, SIP_DB=test, SIP_RETENTION_HOURS=24
+(1–720). For an external database use its reachable HTTPS base URL and
+replace compose.yml below with compose.external.yml.
+
+```sh
+docker compose -f compose.yml -f compose.sip.yml up -d --build
+```
+
+In sofia.conf.xml global_settings add:
+
+```xml
+<param name="capture-server" value="udp:127.0.0.1:9060;hep=3"/>
+```
+
+Under settings in the chosen Sofia profile add:
+
+```xml
+<param name="sip-capture" value="true"/>
+```
+
+Apply profile changes during maintenance. Disable sip-capture before stopping
+the collector. The Compose service is limited to 0.5 CPU and 128 MiB.
+UDP delivery is best effort. Batches of at most 100 are discarded on write
+failure, independently of CDR spooling. Expiration runs each minute only
+while the collector is running. Monitor logs for write and retention errors.
+
+Open Graph Explorer → Conversation → SIP Ladder. The first 500 matching
+messages are queried on demand using a hash of the SIP Call-ID. Reused
+Call-IDs can mix dialogs. Only newly projected legs with a Call-ID have a
+key. Viewers can read endpoint addresses, times, method/status, CSeq and
+selected audio SDP lines, not original packets or authorization headers.
+Missing messages are not evidence that a packet was never sent.
+
+Run `bash tests/test-runtime-matrix.sh packaging/matrix.example hep` to test
+capture with SIPp in isolated containers. Compare with the stress mode.
+
 ## Call Investigation
 
 From History, select a completed leg and open Graph Explorer. Conversation

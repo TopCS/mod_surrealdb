@@ -1,0 +1,17 @@
+services:
+  collector:
+    image: surrealswitch-sip:local
+    build: ./cmd/sip-collector
+    pull_policy: never
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.5
+    ports:
+      - "127.0.0.1:9060:9060/udp"
+    environment:
+      SURREALDB_URL: ${SIP_DB_URL:-http://db:8000}
+      SURREAL_NS: ${SIP_NS:-test}
+      SURREAL_DB: ${SIP_DB:-test}
+      SURREAL_USER: ${SIP_DB_USER:?Set a dedicated database writer}
+      SURREAL_PASS: ${SIP_DB_PASS:?Set the database writer password}
+      RETENTION_HOURS: ${SIP_RETENTION_HOURS:-24}

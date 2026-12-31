@@ -1,4 +1,8 @@
 -- Publish only the fields needed for read-only conversation inspection.
+DEFINE TABLE IF NOT EXISTS fs_sip PERMISSIONS FOR select WHERE record::tb($auth) = "fs_viewer";
+DEFINE FIELD IF NOT EXISTS received ON fs_sip TYPE datetime DEFAULT time::now();
+DEFINE INDEX IF NOT EXISTS sip_dialog ON fs_sip FIELDS correlation, at_us;
+DEFINE INDEX IF NOT EXISTS sip_expiry ON fs_sip FIELDS received;
 DEFINE TABLE IF NOT EXISTS fs_history PERMISSIONS FOR select WHERE record::tb($auth) = "fs_viewer";
 DEFINE INDEX IF NOT EXISTS recent_history ON fs_history FIELDS ended;
 DEFINE EVENT OVERWRITE fs_project_history ON fs_cdr THEN {
@@ -13,6 +17,7 @@ DEFINE EVENT OVERWRITE fs_project_history ON fs_cdr THEN {
             uuid: $uuid, call_uuid: $group, origin: $after.originating_leg_uuid,
             caller: $after.caller_id_number, destination: $after.destination_number,
             direction: $after.direction, cause: $after.hangup_cause,
+            sip_key: IF $after.sip_call_id { crypto::sha256($after.sip_call_id) } ELSE { NONE },
             sip_disposition: $after.sip_disposition, sip_status: $after.sip_status,
             progress: $after.progress_epoch,
             started: $after.start_epoch, ended: $after.end_epoch, duration: $after.duration,

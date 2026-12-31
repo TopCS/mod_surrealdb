@@ -30,11 +30,13 @@ def wait(probe, seconds=25):
 
 
 def test(module, root):
-    stress = os.getenv("TEST_MODE") == "stress"
+    stress = os.getenv("TEST_MODE") in ("stress", "hep")
     sofia = ""
     if stress:
         from sip_load import profile, traffic
         sofia = profile
+        if os.getenv("TEST_HEP"):
+            sofia = sofia.replace("<profiles>", '<global_settings><param name="capture-server" value="udp:127.0.0.1:9060;hep=3"/></global_settings><profiles>').replace('<param name="sip-ip"', '<param name="sip-capture" value="true"/><param name="sip-ip"')
     esl, dbport = port(), port()
     secret = secrets.token_hex(16)
     os.environ.update(SURREAL_USER="test", SURREAL_PASS=secret, SURREALDB_URL=f"http://127.0.0.1:{dbport}")
@@ -104,6 +106,7 @@ def test(module, root):
 
     container = None
     server = None
+    collector = None
     proc = begin()
     try:
         wait(lambda: "true" in cli("module_exists mod_surrealdb"))
@@ -111,9 +114,19 @@ def test(module, root):
             wait(lambda: "RUNNING" in cli("sofia status"))
             server = start_db()
             db.setup()
+            if os.getenv("TEST_HEP"):
+                collector = sp.Popen([os.environ["TEST_HEP"]], env={**os.environ,"SURREAL_NS":"simulation","SURREAL_DB":"traffic"})
+                time.sleep(.25)
+                assert collector.poll() is None, "HEP collector did not start"
             calls = traffic(root, proc, "online")
             wait(lambda: pending() == 0 and len(db.sql("SELECT id FROM fs_cdr")) == calls, 90)
             check_graph(calls)
+            if collector:
+                traces = db.sql("SELECT * FROM fs_sip")
+                print("SIP observations:",len(traces), {t["label"] for t in traces})
+                dialogs = {t["correlation"] for t in traces if t["label"]=="INVITE"}
+                assert len(dialogs)==calls and dialogs=={l["sip_key"] for l in db.sql("SELECT sip_key FROM fs_history")}
+                assert {"ACK","BYE","SIP 200"} <= {t["label"] for t in traces}
             server.terminate()
             server.wait(timeout=20)
             offline = time.monotonic()
@@ -191,9 +204,10 @@ def test(module, root):
             proc.wait(timeout=20)
         if container:
             sp.run(["docker","stop",container],check=True)
-        if server:
-            server.terminate()
-            server.wait(timeout=20)
+        for child in (collector, server):
+            if child:
+                child.terminate()
+                child.wait(timeout=20)
 
 
 if __name__ == "__main__":

@@ -294,3 +294,100 @@
     margin-left: 0;
   }
 }
+.sip {
+  padding: 0 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.sip header {
+  justify-content: flex-start;
+  padding: 0;
+}
+.sip [aria-pressed="true"] {
+  color: var(--green);
+  background: #e2f5ef;
+}
+.sip-scroll {
+  overflow: auto;
+  max-height: 360px;
+}
+.explorer .sip .sip-peers {
+  display: flex;
+  flex-wrap: nowrap;
+  position: sticky;
+  top: 0;
+  background: white;
+  z-index: 1;
+  width: 100%;
+  padding-left: 130px;
+  gap: 0;
+}
+.sip-peers b {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: center;
+  padding: 10px 4px;
+}
+.explorer .sip-scroll > div {
+  display: block;
+}
+.sip-scroll button {
+  width: 100%;
+  padding: 0;
+  min-height: 36px;
+  gap: 0;
+  text-align: left;
+}
+.sip-scroll time {
+  width: 130px;
+  flex-shrink: 0;
+  border: none;
+  font-variant-numeric: tabular-nums;
+}
+.sip-lines {
+  flex: 1;
+  position: relative;
+  height: 36px;
+  background-image: linear-gradient(
+    90deg,
+    transparent calc(50% - 1px),
+    #ced9dc 50%,
+    transparent calc(50% + 1px)
+  );
+}
+.sip-lines span {
+  position: absolute;
+  top: 17px;
+  border-top: 2px solid currentColor;
+  text-align: center;
+}
+.sip-lines b {
+  background: white;
+  position: relative;
+  top: -10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.sip-lines svg {
+  position: absolute;
+  top: -10px;
+}
+.sip-lines svg:first-child {
+  left: -4px;
+}
+.sip-lines svg:last-child {
+  right: -4px;
+}
+.sip pre,
+.sip code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sip pre {
+  background: #f0f5f6;
+  padding: 14px;
+  line-height: 1.55;
+}
+.explorer .sip select {width:190px}
+.explorer .sip .sip-scroll {display:block}

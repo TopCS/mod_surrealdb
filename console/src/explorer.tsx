@@ -15,6 +15,7 @@ import "./explorer.css";
 import { Intelligence } from "./intelligence";
 import { Replay } from "./replay";
 import { Investigation } from "./investigation";
+import { SipLadder } from "./sip";
 import {
   diagnose,
   timeline,
@@ -622,6 +623,13 @@ export function Explorer({
               data={conversation}
               selected={leg}
               select={(leg) => pick({ leg })}
+            />
+          ) : null}
+          {!communication && conversation && valid ? (
+            <SipLadder
+              key={conversation.legs[0].uuid}
+              reader={reader}
+              legs={conversation.legs}
             />
           ) : null}
           {valid ? (

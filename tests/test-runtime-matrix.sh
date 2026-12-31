@@ -3,7 +3,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 matrix=${1:-packaging/matrix.example}
 mode=${2:-runtime}
-[[ $mode == runtime || $mode == stress ]] || exit 2
+[[ $mode == runtime || $mode == stress || $mode == hep ]] || exit 2
+if [[ $mode == hep ]]; then
+    docker build -t surrealswitch-sip:local cmd/sip-collector
+fi
 tested=0
 while read -r suite version kind extra || [[ -n $suite ]]; do
     [[ -z $suite || $suite == \#* ]] && continue

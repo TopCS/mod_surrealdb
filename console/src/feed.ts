@@ -47,6 +47,7 @@ export interface Leg extends Row {
   progress?: number;
   sip_disposition?: string;
   sip_status?: string;
+  sip_key?: string;
   gateway?: string;
   codec?: string;
   mos?: number;

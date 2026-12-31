@@ -49,6 +49,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends sip-tester \
     && make -j"$JOBS" mod_sofia.la \
     && install -m 755 .libs/mod_sofia.so /usr/local/freeswitch/mod/
 
+FROM stress AS hep
+COPY --from=surrealswitch-sip:local /usr/local/bin/sip-collector /usr/local/bin/
+ENV TEST_HEP=/usr/local/bin/sip-collector
+
 FROM core AS sdk
 RUN make install-libLTLIBRARIES install-library_includeHEADERS install-pkgconfigDATA \
     && test "$(PKG_CONFIG_PATH=/usr/local/freeswitch/lib/pkgconfig pkg-config --modversion freeswitch)" = "$FS_VERSION-release" \
