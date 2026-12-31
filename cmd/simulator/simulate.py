@@ -46,8 +46,15 @@ class Database:
                     raise
                 time.sleep(1)
         root = Path(__file__).resolve().parents[2]
-        for script in ("schema/realtime.surql", "examples/cdr_graph.surql", "examples/call_graph.surql"):
+        for script in ("schema/realtime.surql", "examples/cdr_graph.surql", "examples/call_graph.surql",
+                       "schema/history.surql"):
             self.sql((root / script).read_text())
+        password = os.environ.get("SIM_VIEWER_PASSWORD")
+        if password:
+            if not password.isalnum():
+                raise ValueError("Use an alphanumeric lab viewer password")
+            self.sql("UPSERT fs_viewer:lab SET login = 'lab', hash = crypto::argon2::generate('"
+                     + password + "')")
 
 
 class Switch:
@@ -71,17 +78,18 @@ def write(table, data):
     return "CREATE " + table + " CONTENT " + json.dumps(data) + " RETURN NONE;"
 
 
-def scenario(node, transfer=False, failed=False):
+def scenario(node, transfer=False, failed=False, number=100):
     a, b, c = (str(uuid4()) for _ in range(3))
     legs = [a] if failed else [a, b, c] if transfer else [a, b]
-    numbers = {a: "200", b: "201", c: "302"}
+    caller = str(number)
+    numbers = {a: str(number + 100), b: str(number + 101), c: str(number + 202)}
     started = {}
 
     def channel(kind, leg, **fields):
         data = node.event("CHANNEL_" + kind, leg, **fields)
         if kind == "CREATE":
             started[leg] = int(time.time())
-            data.update({"Channel-Call-UUID": a, "Caller-Caller-ID-Number": "100",
+            data.update({"Channel-Call-UUID": a, "Caller-Caller-ID-Number": caller,
                          "Caller-Destination-Number": numbers[leg],
                          "Call-Direction": "inbound" if leg == a else "outbound"})
             if leg != a:
@@ -111,13 +119,13 @@ def scenario(node, transfer=False, failed=False):
     cause = "NO_ANSWER" if failed else "NORMAL_CLEARING"
     for leg in reversed(legs):
         end = int(time.time())
-        cdr = dict(id=leg, call_uuid=a, caller_id_number="100", destination_number=numbers[leg],
+        cdr = dict(id=leg, core_uuid=node.core, call_uuid=a, caller_id_number=caller, destination_number=numbers[leg],
                    context=node.name, direction="inbound" if leg == a else "outbound",
                    start_epoch=started[leg], end_epoch=end, duration=end-started[leg], hangup_cause=cause)
         if leg != a:
             cdr["originating_leg_uuid"] = a
         elif transfer and not failed:
-            cdr["transfer_history"] = f"{transferred}:{a}:bl_xfer:302/{node.name}/XML"
+            cdr["transfer_history"] = f"{transferred}:{a}:bl_xfer:{numbers[c]}/{node.name}/XML"
         yield channel("HANGUP_COMPLETE", leg, **{"Hangup-Cause": cause}) + write("fs_cdr", cdr)
         yield channel("DESTROY", leg)
 
@@ -135,8 +143,14 @@ def main():
     nodes = [Switch(f"fs-{i+1}") for i in range(args.nodes)]
     count = 0
     while not args.rounds or count < args.rounds:
-        calls = [scenario(n, **options) for n in nodes
-                 for options in ({}, {"transfer": True}, {"failed": True})]
+        def delayed(delay, call):
+            for _ in range(delay):
+                yield ""
+            yield from call
+
+        calls = [delayed((i + j * 2) % 5, scenario(n, number=100 + i * 10 + j + count % 7, **options))
+                 for i, n in enumerate(nodes)
+                 for j, options in enumerate(({}, {"transfer": True}, {"failed": True}))]
         while calls:
             batch = [write("fs_events", n.event("HEARTBEAT")) for n in nodes]
             for call in calls.copy():

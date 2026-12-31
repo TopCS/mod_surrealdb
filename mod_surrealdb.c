@@ -460,7 +460,10 @@ static void mod_surrealdb_cdr_handler(switch_event_t *evt)
 		ADD_I("at_us", "Event-Date-Timestamp");
 		cJSON_AddStringToObject(root, "phase", evt->event_id == SWITCH_EVENT_CHANNEL_BRIDGE ? "start" : "end");
 	} else {
-		if (st->cfg.enable_call_graph) add_call_metadata(root, evt);
+		if (st->cfg.enable_call_graph) {
+			add_call_metadata(root, evt);
+			ADD_S("core_uuid", "Core-UUID");
+		}
 		ADD_S("id", "Unique-ID");
 		ADD_S("sip_call_id", "variable_sip_call_id");
 		ADD_S("direction", "Call-Direction");

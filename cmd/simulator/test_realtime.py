@@ -56,6 +56,12 @@ class Realtime(unittest.TestCase):
         group = legs[0]["call_uuid"]
         transfers = self.db.sql(f"SELECT * FROM fs_transfer WHERE channel_uuid = '{group}'")
         self.assertEqual(len(transfers), 1)
+        history = self.db.sql(f"SELECT * FROM fs_history WHERE call_uuid = '{group}'")
+        self.assertEqual(len(history), 3)
+        self.assertEqual(sum(row["transferred"] for row in history), 1)
+        self.assertTrue(all(row["core"] == self.node.core for row in history))
+        observations = self.db.sql(f"SELECT * FROM fs_history_bridge WHERE '{group}' IN pair")
+        self.assertEqual(len(observations), 4)
 
     def test_viewer(self):
         login, password = secrets.token_hex(8), secrets.token_hex(20)
