@@ -127,6 +127,12 @@ A call can become part of a broader knowledge graph connecting customers, conver
 - Follow the server upgrade guide at https://surrealdb.com/docs before switching production data.
 - Rebuild the real FFI library and the worker with their respective Cargo.lock files. Test publish and LIVE against your target server before deployment.
 
+## Real-time development lab
+
+The [real-time schema and traffic simulator](docs/realtime.md) run independently
+of FreeSWITCH. Test live channels, bridges, read-only subscriptions and completed
+conversation graphs against a disposable SurrealDB instance. No web UI is included yet.
+
 ## Build
 
 - Prereqs: `libfreeswitch-dev`, `pkg-config`, `cmake`, Rust toolchain (for the FFI helper).

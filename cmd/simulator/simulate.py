@@ -1,0 +1,157 @@
+"""Disposable FreeSWITCH traffic generator for the realtime schema."""
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import time
+import urllib.error
+import urllib.request
+from uuid import uuid4
+
+
+class Database:
+    def __init__(self):
+        self.url = os.environ["SURREALDB_URL"].rstrip("/")
+        credentials = os.environ["SURREAL_USER"] + ":" + os.environ["SURREAL_PASS"]
+        self.headers = {
+            "Accept": "application/json",
+            "Authorization": "Basic " + base64.b64encode(credentials.encode()).decode(),
+            "Surreal-NS": "simulation",
+            "Surreal-DB": "traffic",
+        }
+
+    def request(self, path, body, headers=None):
+        req = urllib.request.Request(self.url + path, body.encode(), headers or self.headers)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            raise RuntimeError(error.read().decode()) from error
+
+    def sql(self, query, headers=None):
+        result = self.request("/sql", query, headers)
+        for statement in result:
+            if statement["status"] != "OK":
+                raise RuntimeError(statement["result"])
+        return result[-1]["result"]
+
+    def setup(self):
+        for attempt in range(30):
+            try:
+                self.sql("DEFINE NAMESPACE IF NOT EXISTS simulation; DEFINE DATABASE IF NOT EXISTS traffic;")
+                break
+            except urllib.error.URLError:
+                if attempt == 29:
+                    raise
+                time.sleep(1)
+        root = Path(__file__).resolve().parents[2]
+        for script in ("schema/realtime.surql", "examples/cdr_graph.surql", "examples/call_graph.surql"):
+            self.sql((root / script).read_text())
+
+
+class Switch:
+    def __init__(self, name):
+        self.name = name
+        self.core = str(uuid4())
+        self.seq = 0
+
+    def event(self, kind, leg=None, **fields):
+        self.seq += 1
+        data = {"Core-UUID": self.core, "FreeSWITCH-Hostname": self.name,
+                "Event-Name": kind, "Event-Date-Timestamp": str(time.time_ns() // 1000),
+                "Event-Sequence": str(self.seq), **fields}
+        if leg:
+            data["Unique-ID"] = leg
+        return data
+
+
+def write(table, data):
+    # Only locally generated fixtures, never external event input.
+    return "CREATE " + table + " CONTENT " + json.dumps(data) + " RETURN NONE;"
+
+
+def scenario(node, transfer=False, failed=False):
+    a, b, c = (str(uuid4()) for _ in range(3))
+    legs = [a] if failed else [a, b, c] if transfer else [a, b]
+    numbers = {a: "200", b: "201", c: "302"}
+    started = {}
+
+    def channel(kind, leg, **fields):
+        data = node.event("CHANNEL_" + kind, leg, **fields)
+        if kind == "CREATE":
+            started[leg] = int(time.time())
+            data.update({"Channel-Call-UUID": a, "Caller-Caller-ID-Number": "100",
+                         "Caller-Destination-Number": numbers[leg],
+                         "Call-Direction": "inbound" if leg == a else "outbound"})
+            if leg != a:
+                data["variable_originating_leg_uuid"] = a
+        return write("fs_events", data)
+
+    def bridge(peer, phase):
+        kind = "CHANNEL_BRIDGE" if phase == "start" else "CHANNEL_UNBRIDGE"
+        data = node.event(kind, a, **{"Bridge-A-Unique-ID": a, "Bridge-B-Unique-ID": peer})
+        return write("fs_events", data) + write("fs_bridge_event", {
+            "leg_a": a, "leg_b": peer, "phase": phase, "at_us": int(data["Event-Date-Timestamp"])})
+
+    yield channel("CREATE", a)
+    yield channel("PROGRESS", a)
+    if not failed:
+        yield channel("ANSWER", a)
+        for peer in legs[1:]:
+            yield channel("CREATE", peer)
+            yield channel("PROGRESS_MEDIA", peer)
+            yield channel("ANSWER", peer) + bridge(peer, "start")
+            yield channel("HOLD", a)
+            yield channel("UNHOLD", a)
+            yield bridge(peer, "end")
+            if transfer and peer == b:
+                transferred = int(time.time())
+
+    cause = "NO_ANSWER" if failed else "NORMAL_CLEARING"
+    for leg in reversed(legs):
+        end = int(time.time())
+        cdr = dict(id=leg, call_uuid=a, caller_id_number="100", destination_number=numbers[leg],
+                   context=node.name, direction="inbound" if leg == a else "outbound",
+                   start_epoch=started[leg], end_epoch=end, duration=end-started[leg], hangup_cause=cause)
+        if leg != a:
+            cdr["originating_leg_uuid"] = a
+        elif transfer and not failed:
+            cdr["transfer_history"] = f"{transferred}:{a}:bl_xfer:302/{node.name}/XML"
+        yield channel("HANGUP_COMPLETE", leg, **{"Hangup-Cause": cause}) + write("fs_cdr", cdr)
+        yield channel("DESTROY", leg)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rounds", type=int, default=1, help="0 runs continuously")
+    parser.add_argument("--nodes", type=int, default=2)
+    parser.add_argument("--interval", type=float, default=1)
+    args = parser.parse_args()
+    if args.rounds < 0 or args.nodes < 1 or args.interval < 0:
+        parser.error("nodes must be positive; rounds and interval cannot be negative")
+    db = Database()
+    db.setup()
+    nodes = [Switch(f"fs-{i+1}") for i in range(args.nodes)]
+    count = 0
+    while not args.rounds or count < args.rounds:
+        calls = [scenario(n, **options) for n in nodes
+                 for options in ({}, {"transfer": True}, {"failed": True})]
+        while calls:
+            batch = [write("fs_events", n.event("HEARTBEAT")) for n in nodes]
+            for call in calls.copy():
+                step = next(call, None)
+                if step is None:
+                    calls.remove(call)
+                else:
+                    batch.append(step)
+            db.sql("".join(batch))
+            time.sleep(args.interval)
+        for node in nodes:
+            db.sql(write("fs_events", node.event("FS_SNAPSHOT", channels=[], bridges=[])))
+        count += 1
+        print(f"Completed round {count}: {len(nodes)*3} conversations", flush=True)
+
+
+if __name__ == "__main__":
+    main()

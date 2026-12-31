@@ -1,0 +1,24 @@
+name: surrealswitch-dev
+services:
+  db:
+    image: surrealdb/surrealdb:v4.1.6
+    command: start --bind 0.0.0.0:8000 memory
+    ports:
+      - "127.0.0.1:${SIM_PORT:-18000}:8000"
+    environment: &credentials
+      SURREAL_USER: simulator
+      SURREAL_PASS: ${SIM_PASSWORD:?Set a disposable SIM_PASSWORD}
+  simulator:
+    image: python:3.12-slim
+    depends_on: [db]
+    environment:
+      <<: *credentials
+      SURREALDB_URL: http://db:8000
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./cmd/simulator:/app/cmd/simulator:ro
+      - ./schema:/app/schema:ro
+      - ./examples:/app/examples:ro
+    working_dir: /app
+    entrypoint: ["python", "cmd/simulator/simulate.py"]
+    command: ["--rounds", "${SIM_ROUNDS:-1}"]
