@@ -164,16 +164,15 @@ retention, deployment and test coverage. Screenshots use synthetic traffic.
 
 ## Docker
 
-- Debian Bookworm builder image:
-  - `docker build -t mod-surrealdb:bookworm -f Dockerfile.debian .`
-  - `docker run --rm -v "$PWD":/src -w /src mod-surrealdb:bookworm scripts/build-deb.sh`
-- Legacy Debian Stretch:
-  - `docker build -t mod-surrealdb:stretch -f Dockerfile.debian9 .`
-  - `docker run --rm -v "$PWD":/src -w /src mod-surrealdb:stretch scripts/build-deb.sh build-stretch`
-- Convenience scripts (detect/mount local FreeSWITCH prefix if available):
-  - `scripts/docker-build-deb.sh` (Bookworm)
-  - `scripts/docker-build-deb-stretch.sh` (Stretch)
-- Artifacts: resulting `.deb` packages are listed under the build directory.
+Build a matched module and real Rust FFI as a single Debian package:
+
+```bash
+SUITE=bookworm FS_VERSION=1.10.13-dev REVISION=1 scripts/docker-build-deb.sh
+REVISION=2 scripts/build-matrix.sh packaging/matrix.example
+```
+
+Debian 12 and 13, source prefixes and packaged FreeSWITCH SDKs are supported.
+See [Docker builds and signed APT channels](docs/packaging.md) before installation.
 
 ## Configuration
 

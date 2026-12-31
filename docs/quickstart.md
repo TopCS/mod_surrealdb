@@ -9,10 +9,8 @@ Quickstart: mod_surrealdb
     - Preferred: `sudo cmake --install build` (installs to detected modules dir)
     - Or: `sudo scripts/install-module.sh` (copies `build/mod_surrealdb.so` to `/usr/local/freeswitch/mod/` or pkg-config path)
   - Optional package: `cmake --build build --target package`
-- Or use Docker (Debian Bookworm):
-  - `docker build -t mod-surrealdb:bookworm -f Dockerfile.debian .`
-  - `docker run --rm -v $PWD:/src -w /src mod-surrealdb:bookworm scripts/build-deb.sh`
-  - Legacy (Debian Stretch): `scripts/docker-build-deb-stretch.sh`
+- Or use [Docker packages](packaging.md) for Debian 12/13:
+  - `SUITE=bookworm scripts/docker-build-deb.sh`
 - Configure via XML: edit `conf/autoload_configs/surrealdb.conf.xml` with url, namespace, database, username/password or token, and `connect-on-load`.
   - URL format is `host:port` (no scheme), e.g. `127.0.0.1:8000`.
 - Load in fs_cli: `load mod_surrealdb` and check logs.

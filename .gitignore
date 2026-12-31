@@ -1,3 +1,5 @@
 AGENTS.md
 build/
 target/
+artifacts/
+.codegraph/

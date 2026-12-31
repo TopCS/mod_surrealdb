@@ -38,6 +38,9 @@ def test(module, root):
     for name in ("console", "commands", "event_socket", "loopback", "dptools", "dialplan_xml"):
         (root / f"mod_{name}.so").symlink_to(mods / f"mod_{name}.so")
     (root / "mod_surrealdb.so").symlink_to(module.resolve())
+    bundled = module.resolve().with_name("libsurrealdb_ffi.so")
+    if bundled.is_file():
+        (root / bundled.name).symlink_to(bundled)
     spool = root / "pending.db"
     (root/"freeswitch.xml").write_text(f"""
 <document type="freeswitch/xml"><section name="configuration">

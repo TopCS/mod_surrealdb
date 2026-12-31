@@ -1,0 +1,5 @@
+Target: @DEB_TARGET@
+FreeSWITCH: @FreeSWITCH_VERSION@
+Module directory: @FS_MOD_DIR@
+Version: @DEB_VERSION@
+SQLite spool: @WITH_EVENT_SPOOL@

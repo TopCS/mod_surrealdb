@@ -1,0 +1,5 @@
+# Debian  FreeSWITCH pkg-config version   SDK type    absolute directory
+bookworm 1.10.13-dev prefix /usr/local/freeswitch
+trixie   1.10.13-dev prefix /usr/local/freeswitch
+# bookworm 1.10.12 apt /opt/sdk/bookworm/1.10.12
+# trixie   1.10.13 apt /opt/sdk/trixie/1.10.13
