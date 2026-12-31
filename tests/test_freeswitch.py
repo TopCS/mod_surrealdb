@@ -80,7 +80,21 @@ def test(module, root):
         with sqlite3.connect(spool) as conn:
             return conn.execute("SELECT count(*) FROM pending").fetchone()[0]
 
+    def start_db():
+        return sp.Popen(["surreal", "start", "--bind", f"127.0.0.1:{dbport}", f"rocksdb://{root}/store"],
+                        stdout=log, stderr=sp.STDOUT)
+
+    def check_graph(count):
+        legs = db.sql("SELECT * FROM fs_cdr")
+        ids = {leg["id"] for leg in legs}
+        assert len(ids) == count, len(ids)
+        for table, field in (("fs_originated", "out"), ("fs_dialed", "in"), ("fs_has_leg", "out")):
+            edges = db.sql(f"SELECT * FROM {table}")
+            assert len(edges) == count and {edge[field] for edge in edges} == ids, table
+        print("CDR and graph OK:", count, "legs")
+
     container = None
+    server = None
     proc = begin()
     try:
         wait(lambda: "true" in cli("module_exists mod_surrealdb"))
@@ -91,9 +105,12 @@ def test(module, root):
         print("Buffered", pending(), "messages")
         proc.terminate()
         proc.wait(timeout=20)
-        container = sp.check_output(["docker","run","-d","--rm","-p",f"127.0.0.1:{dbport}:8000",
-                                    "-e","SURREAL_USER","-e","SURREAL_PASS",
-                                    "surrealdb/surrealdb:v4.1.6","start","--bind","0.0.0.0:8000","memory"], text=True).strip()
+        if os.getenv("FS_TEST_LOCAL_DB") == "1":
+            server = start_db()
+        else:
+            container = sp.check_output(["docker","run","-d","--rm","-p",f"127.0.0.1:{dbport}:8000",
+                                        "-e","SURREAL_USER","-e","SURREAL_PASS",
+                                        "surrealdb/surrealdb:v4.1.6","start","--bind","0.0.0.0:8000","memory"], text=True).strip()
         time.sleep(1)
         db.setup()
         proc = begin()
@@ -103,6 +120,7 @@ def test(module, root):
         rows = db.sql("SELECT * FROM fs_history")
         print("Recovered legs:",len(rows))
         assert rows and db.sql("SELECT * FROM fs_events")
+        check_graph(2)
         assert "+OK" in cli('surrealdb.publish my_table {"msg":"hello"}')
         assert db.sql("SELECT * FROM my_table")[0]["msg"] == "hello"
         assert cli(r'surrealdb.publish my_table {\"msg\":\"hello\"}').startswith("-ERR")
@@ -120,6 +138,17 @@ def test(module, root):
         cli("load mod_surrealdb")
         assert "+OK" in cli('surrealdb.publish my_table {"msg":"after reload"}')
         print("Reload OK")
+        if server:
+            check_graph(4)
+            server.terminate()
+            server.wait(timeout=20)
+            assert "+OK" in cli("originate loopback/101/default &sleep(500)")
+            wait(lambda: pending() >= 8)
+            server = start_db()
+            wait(lambda: pending() == 0, seconds=60)
+            assert proc.poll() is None
+            check_graph(6)
+            print("Live reconnect OK")
     except Exception:
         print((root/"test.log").read_text(errors="replace")[-4000:].replace(secret,"***"))
         raise
@@ -129,6 +158,9 @@ def test(module, root):
             proc.wait(timeout=20)
         if container:
             sp.run(["docker","stop",container],check=True)
+        if server:
+            server.terminate()
+            server.wait(timeout=20)
 
 
 if __name__ == "__main__":

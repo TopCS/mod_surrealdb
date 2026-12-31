@@ -130,3 +130,24 @@ The test does not start FreeSWITCH or configure host APT.
 dependency pinning with locally repacked fixtures, not a vendor release.
 For a runtime smoke test extract a compatible package with dpkg-deb -x
 and run the [isolated integration test](operations.md) against its module.
+
+## Runtime matrix
+
+After building the source matrix, run on the same Docker host:
+
+```bash
+bash tests/test-runtime-matrix.sh packaging/matrix.example
+```
+
+Use a source-only matrix. The script needs dpkg-deb and dpkg on the host.
+It selects the highest Debian version per channel from BUILD_DIR (default
+artifacts), builds the runtime stage with the matching FreeSWITCH release
+and SurrealDB 4.1.6, and installs the package in a disposable container.
+Image builds can need network access. The tests run with networking disabled
+except loopback, without host services, published ports or a Docker socket.
+
+Each target exercises offline SQLite buffering, switch restart and replay,
+CDR and graph links, publication, malformed input, active channel snapshots,
+module reload and a database restart while FreeSWITCH continues running.
+The three loopback calls produce six legs. These checks do not cover external
+SIP trunks, media quality or production load.

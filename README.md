@@ -169,6 +169,7 @@ Build a matched module and real Rust FFI as a single Debian package:
 ```bash
 SUITE=bookworm FS_VERSION=1.10.12 REVISION=1 scripts/docker-build-deb.sh
 REVISION=2 scripts/build-matrix.sh packaging/matrix.example
+bash tests/test-runtime-matrix.sh packaging/matrix.example
 ```
 
 With just a release number, Docker downloads the upstream tag and builds and

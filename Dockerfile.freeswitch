@@ -1,5 +1,5 @@
 ARG BASE=mod-surrealdb-deb:bookworm
-FROM ${BASE}
+FROM ${BASE} AS core
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     autoconf automake libtool libtool-bin curl bzip2 libtiff-dev libjpeg-dev \
     libsndfile1-dev libspeex-dev libldns-dev liblua5.2-dev \
@@ -28,6 +28,21 @@ RUN curl -fsSL --retry 3 "https://codeload.github.com/signalwire/freeswitch/tar.
     && ./configure --with-modinstdir=/usr/local/freeswitch/mod --disable-static --disable-core-odbc --disable-werror --disable-libvpx --disable-libyuv \
     && grep '^Version:' build/freeswitch.pc
 RUN make -j"$JOBS" core
+
+FROM surrealdb/surrealdb:v4.1.6 AS database
+FROM core AS runtime
+RUN printf '%s\n' loggers/mod_console applications/mod_commands applications/mod_dptools \
+    dialplans/mod_dialplan_xml endpoints/mod_loopback event_handlers/mod_event_socket > modules.conf \
+    && make install_core install-pkgconfigDATA install-binPROGRAMS \
+    && make -C src/mod -j"$JOBS" install \
+    && make -C libs/esl -j"$JOBS" fs_cli \
+    && cp libs/esl/fs_cli /usr/local/bin/
+COPY --from=database /surreal /usr/local/bin/surreal
+ENV PATH="/usr/local/freeswitch/bin:${PATH}" LD_LIBRARY_PATH=/usr/local/freeswitch/lib
+WORKDIR /src
+ENTRYPOINT ["bash"]
+
+FROM core AS sdk
 RUN make install-libLTLIBRARIES install-library_includeHEADERS install-pkgconfigDATA \
     && test "$(PKG_CONFIG_PATH=/usr/local/freeswitch/lib/pkgconfig pkg-config --modversion freeswitch)" = "$FS_VERSION-release" \
     && rm -rf /tmp/sdk
