@@ -54,6 +54,24 @@ try {
     );
     await page.getByTitle("Fit graph").click();
   }
+  await page
+    .getByRole("button", { name: "Number Intelligence", exact: true })
+    .click();
+  await page.getByPlaceholder("Extension or phone number").fill("102");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByText("Top contacts").waitFor();
+  await page.locator(".lists>div:last-child button").first().click();
+  await page.getByTitle("Play replay").click();
+  await page.getByTitle("Pause").click();
+  await page.getByTitle("Next event").click();
+  await page.locator(".moment[aria-current]").waitFor();
+  await page.getByTitle("Previous event").click();
+  await page.getByTitle("Full graph").click();
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
   assert.deepEqual(errors, []);
   console.log("Console smoke test passed");
 } finally {

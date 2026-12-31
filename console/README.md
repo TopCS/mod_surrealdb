@@ -79,6 +79,30 @@ ends; missing events are not reconstructed. A manual lookup requires the
 group UUID, not a SIP Call-ID. Historical coverage starts when the history
 projection was installed.
 
+### Number Intelligence
+
+Select a number in Communication or open Number Intelligence and enter an
+exact number. The profile uses the node filter and its own 24-hour, 7-day
+or 30-day window, not the top 100 graph pairs. Incoming means the number
+was dialed; outgoing means it appeared as caller ID. The same conversation
+can appear in both totals but counts once overall per core and call UUID.
+Average duration is per matching leg with a recorded duration, not talk time.
+Contact counts exclude the number itself. Select one of the top 20 contacts
+to explore it, or one of the 50 most recent conversations to open its replay.
+The Communication graph shortcut uses the graph's partial number search.
+
+### Conversation Replay
+
+Open a completed conversation and use Play, pause, event stepping, the
+position slider or 1x–10x speed. Full graph restores the aggregate view.
+Legs appear at recorded start and fade at end. A bridge disappears on
+unbridge or leg termination. Leg times have second resolution and may
+coincide. A missing start prevents a leg from appearing during playback.
+Only distinct timestamps enable replay. Transfer flags are annotations,
+not timed events. No audio, answer events or missing intervals are inferred.
+
+Run `node --test timeline.test.mjs` with Node 24 for standalone replay tests.
+
 Subscribers are established before reading the snapshot. On disconnection the
 console marks the last view as stale and retries. This cannot recover events
 lost before ingestion. The console sends no FreeSWITCH commands.

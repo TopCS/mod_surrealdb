@@ -136,6 +136,8 @@ The [SurrealSwitch Console](console/README.md) runs separately from FreeSWITCH
 and connects directly to SurrealDB using a read-only viewer account. Overview
 and Live calls track current activity. Graph Explorer queries historical CDRs
 on demand, from aggregate number pairs to individual conversation timelines.
+Number Intelligence profiles an exact extension or number. Conversation Replay
+reconstructs the recorded channel and bridge sequence without playing audio.
 
 ## Build
 

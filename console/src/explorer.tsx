@@ -12,6 +12,14 @@ import cytoscape from "cytoscape";
 import type { Surreal } from "surrealdb";
 import type { Leg } from "./feed";
 import "./explorer.css";
+import { Intelligence } from "./intelligence";
+import { Replay } from "./replay";
+import {
+  timeline,
+  visibleAt,
+  type Conversation,
+  type Observation,
+} from "./timeline";
 
 type Link = {
   caller: string;
@@ -19,7 +27,6 @@ type Link = {
   calls: number;
   seconds: number;
 };
-type Observation = { pair: string[]; phase: string; at_us: number };
 type Scope = {
   start: number;
   end: number;
@@ -32,7 +39,6 @@ type Scope = {
   volume: number;
 };
 type Result = { links: Link[]; scope: Scope; limited: boolean };
-type Conversation = { legs: Leg[]; events: Observation[] };
 const stamp = (epoch: number) => new Date(epoch * 1000).toLocaleString();
 const duration = (s: number) =>
   s >= 60 ? Math.floor(s / 60) + "m " + (s % 60) + "s" : s + "s";
@@ -96,7 +102,13 @@ function elements(links: Link[], conversation?: Conversation) {
       if (e.phase === "start" && ids.has(source) && ids.has(target))
         items.push({
           classes: "bridge",
-          data: { source, target, title: "Bridge", width: 3 },
+          data: {
+            source,
+            target,
+            title: "Bridge",
+            width: 3,
+            observation: e.at_us,
+          },
         });
     }
     return items;
@@ -142,11 +154,13 @@ function elements(links: Link[], conversation?: Conversation) {
 
 type Pick = { number?: string; link?: Link; leg?: Leg };
 function Network({
+  at,
   result,
   conversation,
   selection,
   pick,
 }: {
+  at: number | null;
   result?: Result;
   conversation?: Conversation;
   selection: Pick;
@@ -206,6 +220,8 @@ function Network({
           },
         },
         { selector: ".origin", style: { "line-style": "dashed" } },
+        { selector: ".past", style: { opacity: 0.35 } },
+        { selector: ".future", style: { display: "none" } },
         {
           selector: ".bridge",
           style: { "line-color": "#10a989", "target-arrow-shape": "none" },
@@ -236,6 +252,28 @@ function Network({
       cy.destroy();
     };
   }, [result, conversation]);
+  useEffect(() => {
+    if (!conversation) return;
+    const cy = graph.current!;
+    const frame = at === null ? null : visibleAt(conversation, at);
+    cy.batch(() => {
+      cy.nodes().forEach((n) => {
+        n.toggleClass("future", !!frame && !frame.seen.has(n.id()));
+        n.toggleClass("past", !!frame?.closed.has(n.id()));
+      });
+      cy.edges(".bridge").forEach((e) => {
+        const visible =
+          !frame ||
+          [...frame.active].some(
+            (b) =>
+              b.at_us === e.data("observation") &&
+              b.pair[0] === e.source().id() &&
+              b.pair[1] === e.target().id(),
+          );
+        e.toggleClass("future", !visible);
+      });
+    });
+  }, [conversation, at]);
   useEffect(() => {
     const cy = graph.current!;
     cy.elements().unselect();
@@ -304,6 +342,8 @@ export function Explorer({
   const [filters, set] = useState(initial);
   const [result, show] = useState<Result>();
   const [mode, tab] = useState(seed ? "Conversation" : "Communication");
+  const [phone, numberProfile] = useState("");
+  const [at, seek] = useState<number | null>(null);
   const [uuid, type] = useState(seed?.call_uuid || "");
   const [conversation, detail] = useState<Conversation>();
   const [selection, pick] = useState<Pick>({});
@@ -360,6 +400,7 @@ export function Explorer({
     });
   }
   function inspect(id: string, source = core) {
+    seek(null);
     const key = id.trim();
     type(key);
     tab("Conversation");
@@ -389,6 +430,7 @@ export function Explorer({
     else search();
   }, [reader]);
   function switchTo(next: string) {
+    seek(null);
     request.current++;
     loading(false);
     warn("");
@@ -418,6 +460,22 @@ export function Explorer({
   );
   const total = (rows: Link[]) => rows.reduce((n, l) => n + l.calls, 0);
   const communication = mode === "Communication";
+  const moments = conversation ? timeline(conversation) : [];
+  const current =
+    at === null ? -1 : moments.filter((e) => e.at <= at).length - 1;
+  useEffect(() => {
+    if (current < 0) return;
+    const active = document.querySelector<HTMLElement>(
+      ".explorer .moment[aria-current]",
+    );
+    const panel = active?.closest<HTMLElement>(".inspector");
+    if (active && panel) {
+      const offset =
+        active.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+      if (offset < 0 || offset + active.offsetHeight > panel.clientHeight)
+        panel.scrollTop += offset - panel.clientHeight / 2;
+    }
+  }, [current]);
   const valid = communication ? links.length : conversation?.legs.length;
   const input = (key: keyof typeof initial) => ({
     value: filters[key],
@@ -427,317 +485,353 @@ export function Explorer({
   return (
     <section className="explorer">
       <div className="modes">
-        {["Communication", "Conversation"].map((m) => (
+        {["Communication", "Conversation", "Number Intelligence"].map((m) => (
           <button key={m} aria-pressed={mode === m} onClick={() => switchTo(m)}>
             {m}
           </button>
         ))}
       </div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (communication) search();
-          else inspect(uuid);
-        }}
-      >
-        {communication ? (
-          <>
-            <label>
-              Period
-              <select {...input("period")}>
-                <option value="1">Last hour</option>
-                <option value="24">Last 24 hours</option>
-                <option value="168">Last 7 days</option>
-                <option value="720">Last 30 days</option>
-                <option value="">Custom</option>
-              </select>
-            </label>
-            {!filters.period && (
-              <>
-                <label>
-                  From
-                  <input type="datetime-local" required {...input("from")} />
-                </label>
-                <label>
-                  Through
-                  <input type="datetime-local" required {...input("to")} />
-                </label>
-              </>
-            )}
-            <label>
-              Number
-              <input placeholder="Any number" {...input("number")} />
-            </label>
-            <label>
-              Direction
-              <select {...input("direction")}>
-                <option value="">Both</option>
-                <option value="inbound">Inbound</option>
-                <option value="outbound">Outbound</option>
-              </select>
-            </label>
-            <label>
-              Min calls
-              <input type="number" min="1" required {...input("volume")} />
-            </label>
-            <details>
-              <summary>More filters</summary>
-              <div>
-                <label>
-                  Min seconds
-                  <input type="number" min="0" {...input("min")} />
-                </label>
-                <label>
-                  Max seconds
-                  <input type="number" min="0" {...input("max")} />
-                </label>
-                <label>
-                  Hangup cause
-                  <input placeholder="NO_ANSWER" {...input("cause")} />
-                </label>
-              </div>
-            </details>
-          </>
-        ) : (
-          <label className="uuid">
-            Call UUID
-            <input
-              required
-              value={uuid}
-              onChange={(e) => type(e.target.value)}
-              placeholder="Conversation UUID"
-            />
-          </label>
-        )}
-        <button type="submit" className="primary" disabled={busy || !reader}>
-          <Play />
-          Run
-        </button>
-        {communication && (
-          <button
-            type="button"
-            title="Reset filters"
-            onClick={() => {
-              set(initial);
-              search(initial);
+      {mode === "Number Intelligence" ? (
+        <Intelligence
+          reader={reader}
+          core={core}
+          initial={phone}
+          inspect={inspect}
+          graph={(number, period) => {
+            const next = { ...initial, number, period };
+            set(next);
+            tab("Communication");
+            search(next);
+          }}
+        />
+      ) : (
+        <>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (communication) search();
+              else inspect(uuid);
             }}
           >
-            <RotateCcw />
-          </button>
-        )}
-      </form>
-      {error && <p role="alert">{error}</p>}
-      {busy && <div role="status">Querying history…</div>}
-      {valid ? (
-        <div className="split">
-          <div>
-            <div className="legend">
-              {communication ? (
-                <>
-                  <span>
-                    <i style={{ background: "#077f70" }} />
-                    Caller
-                  </span>
-                  <span>
-                    <i style={{ background: "#3e70b6" }} />
-                    Destination
-                  </span>
-                  <span>
-                    <i style={{ background: "#8757bd" }} />
-                    Both
-                  </span>
-                  {result?.limited ? "Top 100 pairs" : links.length + " pairs"}
-                  {result && (
-                    <small>
-                      {" "}
-                      · {stamp(result.scope.start)} – {stamp(result.scope.end)}
-                    </small>
-                  )}
-                </>
-              ) : (
-                <>
-                  <span>
-                    <i />
-                    Leg
-                  </span>
-                  <span>
-                    <i style={{ background: "#8757bd" }} />
-                    Transfer recorded
-                  </span>
-                </>
-              )}
-            </div>
-            <Network
-              selection={selection}
-              result={communication ? result : undefined}
-              conversation={communication ? undefined : conversation}
-              pick={(p) => {
-                list([]);
-                pick(p);
-              }}
-            />
-          </div>
-          <div
-            className="inspector"
-            key={
-              link
-                ? JSON.stringify([link.caller, link.destination])
-                : number || mode
-            }
-          >
             {communication ? (
-              link ? (
-                <>
-                  <h2>
-                    {link.caller} → {link.destination}
-                  </h2>
-                  <dl>
-                    <div>
-                      <dt>Calls</dt>
-                      <dd>{link.calls}</dd>
-                    </div>
-                    <div>
-                      <dt>Leg time</dt>
-                      <dd>{duration(link.seconds)}</dd>
-                    </div>
-                  </dl>
-                  <button className="link" disabled={busy} onClick={viewCalls}>
-                    View calls <ArrowRight />
-                  </button>
-                  {calls.length === 50 && (
-                    <small>Latest 50 conversations</small>
-                  )}
-                  {calls.map((c) => (
-                    <button
-                      key={c.call_uuid}
-                      className="leg"
-                      onClick={() => inspect(c.call_uuid, c.core)}
-                    >
-                      {stamp(c.ended!)}
-                      <ArrowRight />
-                    </button>
-                  ))}
-                </>
-              ) : (
-                <>
-                  <h2>{number || "Top connections"}</h2>
-                  {number && (
-                    <dl>
-                      <div>
-                        <dt>Incoming</dt>
-                        <dd>
-                          {total(
-                            related.filter((l) => l.destination === number),
-                          )}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>Outgoing</dt>
-                        <dd>
-                          {total(related.filter((l) => l.caller === number))}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>Leg time</dt>
-                        <dd>
-                          {duration(related.reduce((n, l) => n + l.seconds, 0))}
-                        </dd>
-                      </div>
-                    </dl>
-                  )}
-                  {related.map((l) => (
-                    <button
-                      className="leg"
-                      key={JSON.stringify([l.caller, l.destination])}
-                      onClick={() => {
-                        list([]);
-                        pick({ link: l });
-                      }}
-                    >
-                      {l.caller} → {l.destination}
-                      <b>{l.calls}</b>
-                    </button>
-                  ))}
-                </>
-              )
-            ) : (
               <>
-                <h2>Conversation</h2>
-                <small>{conversation?.legs[0].call_uuid}</small>
-                {leg && (
-                  <dl>
-                    <div>
-                      <dt>Leg</dt>
-                      <dd>
-                        {leg.caller} → {leg.destination}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Duration</dt>
-                      <dd>{duration(leg.duration || 0)}</dd>
-                    </div>
-                    <div>
-                      <dt>Cause</dt>
-                      <dd>{leg.cause}</dd>
-                    </div>
-                    <div>
-                      <dt>UUID</dt>
-                      <dd>{leg.uuid}</dd>
-                    </div>
-                    {leg.transferred && <div>Transfer recorded</div>}
-                  </dl>
+                <label>
+                  Period
+                  <select {...input("period")}>
+                    <option value="1">Last hour</option>
+                    <option value="24">Last 24 hours</option>
+                    <option value="168">Last 7 days</option>
+                    <option value="720">Last 30 days</option>
+                    <option value="">Custom</option>
+                  </select>
+                </label>
+                {!filters.period && (
+                  <>
+                    <label>
+                      From
+                      <input
+                        type="datetime-local"
+                        required
+                        {...input("from")}
+                      />
+                    </label>
+                    <label>
+                      Through
+                      <input type="datetime-local" required {...input("to")} />
+                    </label>
+                  </>
                 )}
-                <h2>Timeline</h2>
-                {conversation &&
-                  [
-                    ...conversation.legs.flatMap((l) => [
-                      { at: l.started, title: "Start " + l.destination },
-                      { at: l.ended, title: "End " + l.destination },
-                    ]),
-                    ...conversation.events.map((e) => ({
-                      at: e.at_us / 1e6,
-                      title:
-                        "Bridge " +
-                        e.phase +
-                        " · " +
-                        e.pair
-                          .map(
-                            (u) =>
-                              conversation.legs.find((l) => l.uuid === u)
-                                ?.destination || u.slice(0, 8),
-                          )
-                          .join(" ↔ "),
-                    })),
-                  ]
-                    .filter((e) => e.at)
-                    .sort((a, b) => a.at! - b.at!)
-                    .map((e, i) => (
-                      <div className="moment" key={i}>
-                        <small>{stamp(e.at!)}</small>
+                <label>
+                  Number
+                  <input placeholder="Any number" {...input("number")} />
+                </label>
+                <label>
+                  Direction
+                  <select {...input("direction")}>
+                    <option value="">Both</option>
+                    <option value="inbound">Inbound</option>
+                    <option value="outbound">Outbound</option>
+                  </select>
+                </label>
+                <label>
+                  Min calls
+                  <input type="number" min="1" required {...input("volume")} />
+                </label>
+                <details>
+                  <summary>More filters</summary>
+                  <div>
+                    <label>
+                      Min seconds
+                      <input type="number" min="0" {...input("min")} />
+                    </label>
+                    <label>
+                      Max seconds
+                      <input type="number" min="0" {...input("max")} />
+                    </label>
+                    <label>
+                      Hangup cause
+                      <input placeholder="NO_ANSWER" {...input("cause")} />
+                    </label>
+                  </div>
+                </details>
+              </>
+            ) : (
+              <label className="uuid">
+                Call UUID
+                <input
+                  required
+                  value={uuid}
+                  onChange={(e) => type(e.target.value)}
+                  placeholder="Conversation UUID"
+                />
+              </label>
+            )}
+            <button
+              type="submit"
+              className="primary"
+              disabled={busy || !reader}
+            >
+              <Play />
+              Run
+            </button>
+            {communication && (
+              <button
+                type="button"
+                title="Reset filters"
+                onClick={() => {
+                  set(initial);
+                  search(initial);
+                }}
+              >
+                <RotateCcw />
+              </button>
+            )}
+          </form>
+          {error && <p role="alert">{error}</p>}
+          {busy && <div role="status">Querying history…</div>}
+          {valid ? (
+            <div className="split">
+              <div>
+                <div className="legend">
+                  {communication ? (
+                    <>
+                      <span>
+                        <i style={{ background: "#077f70" }} />
+                        Caller
+                      </span>
+                      <span>
+                        <i style={{ background: "#3e70b6" }} />
+                        Destination
+                      </span>
+                      <span>
+                        <i style={{ background: "#8757bd" }} />
+                        Both
+                      </span>
+                      {result?.limited
+                        ? "Top 100 pairs"
+                        : links.length + " pairs"}
+                      {result && (
+                        <small>
+                          {" "}
+                          · {stamp(result.scope.start)} –{" "}
+                          {stamp(result.scope.end)}
+                        </small>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        <i />
+                        Leg
+                      </span>
+                      <span>
+                        <i style={{ background: "#8757bd" }} />
+                        Transfer recorded
+                      </span>
+                    </>
+                  )}
+                </div>
+                <Network
+                  at={at}
+                  selection={selection}
+                  result={communication ? result : undefined}
+                  conversation={communication ? undefined : conversation}
+                  pick={(p) => {
+                    list([]);
+                    pick(p);
+                  }}
+                />
+                {!communication && (
+                  <Replay
+                    times={moments.map((m) => m.at)}
+                    at={at}
+                    seek={seek}
+                  />
+                )}
+              </div>
+              <div
+                className="inspector"
+                key={
+                  link
+                    ? JSON.stringify([link.caller, link.destination])
+                    : number || mode
+                }
+              >
+                {communication ? (
+                  link ? (
+                    <>
+                      <h2>
+                        {link.caller} → {link.destination}
+                      </h2>
+                      <dl>
+                        <div>
+                          <dt>Calls</dt>
+                          <dd>{link.calls}</dd>
+                        </div>
+                        <div>
+                          <dt>Leg time</dt>
+                          <dd>{duration(link.seconds)}</dd>
+                        </div>
+                      </dl>
+                      <button
+                        className="link"
+                        disabled={busy}
+                        onClick={viewCalls}
+                      >
+                        View calls <ArrowRight />
+                      </button>
+                      {calls.length === 50 && (
+                        <small>Latest 50 conversations</small>
+                      )}
+                      {calls.map((c) => (
+                        <button
+                          key={c.call_uuid}
+                          className="leg"
+                          onClick={() => inspect(c.call_uuid, c.core)}
+                        >
+                          {stamp(c.ended!)}
+                          <ArrowRight />
+                        </button>
+                      ))}
+                    </>
+                  ) : (
+                    <>
+                      <h2>{number || "Top connections"}</h2>
+                      {number && (
+                        <button
+                          className="link"
+                          onClick={() => {
+                            numberProfile(number);
+                            switchTo("Number Intelligence");
+                          }}
+                        >
+                          Number Intelligence <ArrowRight />
+                        </button>
+                      )}
+                      {number && (
+                        <dl>
+                          <div>
+                            <dt>Incoming</dt>
+                            <dd>
+                              {total(
+                                related.filter((l) => l.destination === number),
+                              )}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt>Outgoing</dt>
+                            <dd>
+                              {total(
+                                related.filter((l) => l.caller === number),
+                              )}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt>Leg time</dt>
+                            <dd>
+                              {duration(
+                                related.reduce((n, l) => n + l.seconds, 0),
+                              )}
+                            </dd>
+                          </div>
+                        </dl>
+                      )}
+                      {related.map((l) => (
+                        <button
+                          className="leg"
+                          key={JSON.stringify([l.caller, l.destination])}
+                          onClick={() => {
+                            list([]);
+                            pick({ link: l });
+                          }}
+                        >
+                          {l.caller} → {l.destination}
+                          <b>{l.calls}</b>
+                        </button>
+                      ))}
+                    </>
+                  )
+                ) : (
+                  <>
+                    <h2>Conversation</h2>
+                    <small>{conversation?.legs[0].call_uuid}</small>
+                    {leg && (
+                      <dl>
+                        <div>
+                          <dt>Leg</dt>
+                          <dd>
+                            {leg.caller} → {leg.destination}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Duration</dt>
+                          <dd>{duration(leg.duration || 0)}</dd>
+                        </div>
+                        <div>
+                          <dt>Cause</dt>
+                          <dd>{leg.cause}</dd>
+                        </div>
+                        <div>
+                          <dt>UUID</dt>
+                          <dd>{leg.uuid}</dd>
+                        </div>
+                        {leg.transferred && <div>Transfer recorded</div>}
+                      </dl>
+                    )}
+                    <h2>Timeline</h2>
+                    {moments.map((e, i) => (
+                      <div
+                        className="moment"
+                        aria-current={current === i ? "step" : undefined}
+                        key={i}
+                      >
+                        <small>{stamp(e.at)}</small>
                         {e.title}
                       </div>
                     ))}
-              </>
-            )}
-            {(communication && selection.link) ||
-            (communication && selection.number) ? (
-              <button className="link" onClick={() => pick({})}>
-                All connections
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : (
-        !busy &&
-        !error && (
-          <p>
-            {communication
-              ? "No matching connections"
-              : conversation
-                ? "Conversation not found"
-                : "Select a connection or enter a call UUID"}
-          </p>
-        )
+                  </>
+                )}
+                {(communication && selection.link) ||
+                (communication && selection.number) ? (
+                  <button className="link" onClick={() => pick({})}>
+                    All connections
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : (
+            !busy &&
+            !error && (
+              <p>
+                {communication
+                  ? "No matching connections"
+                  : conversation
+                    ? "Conversation not found"
+                    : "Select a connection or enter a call UUID"}
+              </p>
+            )
+          )}
+        </>
       )}
     </section>
   );
