@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AudioLines,
+  BellRing,
+  Share2,
   LayoutDashboard,
   PhoneCall,
   Workflow,
@@ -29,6 +31,7 @@ import "@fontsource-variable/inter";
 import "./style.css";
 
 import { Explorer } from "./explorer";
+import { Insights } from "./insights";
 import { Reports, Topology } from "./reports";
 const pages = [
   "Overview",
@@ -38,6 +41,8 @@ const pages = [
   "Voice Quality",
   "Traffic Analytics",
   "Network Topology",
+  "Incident Center",
+  "Relationship Intelligence",
 ];
 const icons = [
   LayoutDashboard,
@@ -47,6 +52,8 @@ const icons = [
   AudioWaveform,
   ChartNoAxesCombined,
   Network,
+  BellRing,
+  Share2,
 ];
 const time = (n: number) => new Date(n).toLocaleTimeString("en-GB");
 function Connection({ onLogin }: { onLogin: (l: Login) => void }) {
@@ -313,7 +320,19 @@ function App() {
               </div>
             </>
           )}
-          {page === 6 ? (
+          {page >= 7 ? (
+            <Insights
+              key={node + page}
+              reader={status === "Live" ? (reader ?? undefined) : undefined}
+              incident={page === 7}
+              nodes={nodes.filter((n) => !node || n.id === node)}
+              core={nodes.find((n) => n.id === node)?.core}
+              inspect={(l) => {
+                navigate(2);
+                setSeed(l);
+              }}
+            />
+          ) : page === 6 ? (
             <Topology
               nodes={nodes.filter((n) => !node || n.id === node)}
               online={online}

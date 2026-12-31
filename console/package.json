@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "node --test timeline.test.mjs && node smoke.mjs",
+    "test": "node --test *.test.mjs && node smoke.mjs",
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {

@@ -114,6 +114,28 @@ numbers in that database. Use HTTPS and wss:// outside the local lab.
   Only new or updated CDRs are projected. Old modules without core_uuid
   cannot attribute history to a specific server.
 
+## Incident Center and Relationship Intelligence
+
+Both views compare the selected period with the preceding interval of equal
+length, by leg end time. Above 20,000 legs across both periods, narrow the
+window. Select evidence to open Call Investigation.
+
+Incident Center refreshes once per minute while open. Per core it flags
+at least three failed or unanswered legs at twice the previous count or
+more, a 20 percentage point ASR drop (at least five known answers per
+period), and mean MOS below 3.5 or down by 0.5 (three valid measurements).
+No answer and no user response are separate from failures. Normal clearing,
+originator cancellation and losing a race are excluded from failures.
+Missing or stale heartbeats (90 seconds) indicate missing telemetry, not
+proof that a switch is down. These are review signals, not persistent alerts.
+
+Relationship Intelligence uses undirected number pairs across selected nodes.
+Degree counts distinct peers; groups connect pairs with at least two distinct
+conversations. Comparison ranks absolute changes in conversation count.
+Transfer paths infer destination order from distinct leg start times only
+when a transfer was recorded. A repeated non-adjacent destination is a
+possible loop, not proof: parallel dialing and partial windows can mislead.
+
 ## Call Investigation
 
 From History, select a completed leg and open Graph Explorer. Conversation
