@@ -16,7 +16,7 @@ DEFINE INDEX IF NOT EXISTS channels_by_node ON fs_channel FIELDS node, active;
 DEFINE INDEX IF NOT EXISTS bridges_by_node ON fs_live_bridge FIELDS node, active;
 
 -- Keep closed rows as watermarks. Order independently by source time and sequence.
-DEFINE EVENT IF NOT EXISTS fs_realtime ON fs_events
+DEFINE EVENT OVERWRITE fs_realtime ON fs_events
 WHEN $event = "CREATE" AND $after.`Core-UUID` AND $after.`Event-Name` IN [
     "HEARTBEAT", "CHANNEL_CREATE", "CHANNEL_PROGRESS", "CHANNEL_PROGRESS_MEDIA",
     "CHANNEL_ANSWER", "CHANNEL_HOLD", "CHANNEL_UNHOLD", "CHANNEL_BRIDGE",
@@ -39,7 +39,7 @@ WHEN $event = "CREATE" AND $after.`Core-UUID` AND $after.`Event-Name` IN [
     IF $kind = "FS_SNAPSHOT" AND type::is_array($after.channels) AND type::is_array($after.bridges)
         AND (!$previous.snapshot OR $clock > $previous.snapshot) {
         UPDATE $node SET snapshot = $clock;
-        UPDATE fs_channel SET active = false, state = "CLOSED", clock = $clock
+        UPDATE fs_channel SET active = false, state = "CLOSED", clock = $clock, inferred_close = true
             WHERE node = $node AND active AND clock < $clock AND uuid NOT IN $after.channels;
         UPDATE fs_live_bridge SET active = false, clock = $clock
             WHERE node = $node AND active AND clock < $clock AND pair NOT IN $after.bridges;
@@ -51,7 +51,7 @@ WHEN $event = "CREATE" AND $after.`Core-UUID` AND $after.`Event-Name` IN [
         LET $id = type::record("fs_channel", [$core, $uuid]);
         LET $old = SELECT * FROM ONLY $id;
         LET $closed = $kind IN ["CHANNEL_HANGUP_COMPLETE", "CHANNEL_DESTROY"];
-        IF !$old OR ($clock > $old.clock AND ($old.active OR $closed)) {
+        IF !$old OR ($clock > $old.clock AND ($old.active OR $closed OR $old.inferred_close)) {
             LET $group = $after.`Channel-Call-UUID`;
             LET $root = IF $group AND $group != $uuid { $group } ELSE {
                 $after.variable_originating_leg_uuid ?? $old.call_uuid ?? $uuid
@@ -62,7 +62,7 @@ WHEN $event = "CREATE" AND $after.`Core-UUID` AND $after.`Event-Name` IN [
                 ELSE IF $kind = "CHANNEL_CREATE" { "CREATED" }
                 ELSE { "RINGING" };
             UPSERT $id SET node = $node, uuid = $uuid, clock = $clock, active = !$closed,
-                state = $state, call_uuid = $root,
+                state = $state, call_uuid = $root, inferred_close = false,
                 caller = $after.`Caller-Caller-ID-Number` ?? $old.caller,
                 destination = $after.`Caller-Destination-Number` ?? $old.destination,
                 direction = $after.`Call-Direction` ?? $old.direction,
