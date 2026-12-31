@@ -25,6 +25,7 @@ SurHandle* surreal_connect_with_token(const char* url,
                                       const char* token);
 
 // Publishes a JSON payload to a table/topic. Returns 0 on success.
+int32_t surreal_publish_buffered(SurHandle* handle, const char* table, const char* json, const char* key);
 int32_t surreal_publish(SurHandle* handle,
                         const char* table_or_topic,
                         const char* json_payload);

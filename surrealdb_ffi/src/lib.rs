@@ -235,6 +235,7 @@ mod api {
     pub type SurCommandCb = Option<extern "C" fn(topic: *const c_char, json: *const c_char, user_data: *mut c_void)>;
     pub type SurLogCb = Option<extern "C" fn(msg: *const c_char, user_data: *mut c_void)>;
 
+    #[derive(Clone)]
     enum Auth {
         UserPass { user: String, pass: String },
         Token(String),
@@ -311,7 +312,12 @@ mod api {
 
     fn open_client(url: &str, ns: &str, db: &str, auth: &Auth) -> Result<Surreal<Client>, ()> {
         let rt = RUNTIME.get().ok_or_else(|| set_err(-101))?;
-        rt.block_on(connect_client(url, ns, db, auth))
+        // FreeSWITCH may invoke the FFI on a small-stack thread.
+        let (url, ns, db, auth) = (url.to_owned(), ns.to_owned(), db.to_owned(), auth.clone());
+        rt.block_on(rt.spawn(async move {
+            tokio::time::timeout(Duration::from_secs(5), connect_client(&url, &ns, &db, &auth))
+                .await.map_err(|_| set_err(-102))?
+        })).map_err(|_| set_err(-102))?
     }
 
     async fn connect_client(url: &str, ns: &str, db: &str, auth: &Auth) -> Result<Surreal<Client>, ()> {
@@ -393,6 +399,11 @@ mod api {
 
     #[no_mangle]
     pub extern "C" fn surreal_publish(handle: *mut SurHandle, table_or_topic: *const c_char, json_payload: *const c_char) -> c_int {
+        surreal_publish_buffered(handle, table_or_topic, json_payload, std::ptr::null())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn surreal_publish_buffered(handle: *mut SurHandle, table_or_topic: *const c_char, json_payload: *const c_char, key: *const c_char) -> c_int {
         if handle.is_null() { return -1; }
         let table = match cstr_to_str(table_or_topic) { Some(s) => s, None => return -3 };
         let json = match cstr_to_str(json_payload) { Some(s) => s, None => return -4 };
@@ -409,10 +420,18 @@ mod api {
             if table.is_empty() || !table.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                 return Err("invalid table identifier".to_string());
             }
-            client.query("CREATE type::table($table) CONTENT $payload RETURN NONE")
-                .bind(("table", table.to_owned()))
-                .bind(("payload", value))
-                .await.and_then(|response| response.check()).map(|_| ()).map_err(|e| e.to_string())
+            let query = if let Some(key) = cstr_to_str(key) {
+                // Retry a committed write without triggering CREATE events a second time.
+                let id = value.get("id").and_then(JsonValue::as_str).unwrap_or(key);
+                client.query("IF !record::exists($target) { CREATE $target CONTENT $payload RETURN NONE; }")
+                    .bind(("target", surrealdb::types::RecordId::new(table, id)))
+            } else {
+                client.query("CREATE type::table($table) CONTENT $payload RETURN NONE")
+                    .bind(("table", table.to_owned()))
+            };
+            tokio::time::timeout(Duration::from_secs(5), async { query.bind(("payload", value)).await })
+                .await.map_err(|_| "publish timeout".to_string())?
+                .and_then(|response| response.check()).map(|_| ()).map_err(|e| e.to_string())
         });
 
         match res {
@@ -710,3 +729,8 @@ mod api {
 }
 
 pub use api::*;
+
+#[cfg(not(feature = "real"))]
+#[no_mangle]
+pub extern "C" fn surreal_publish_buffered(_: *mut SurHandle, _: *const std::ffi::c_char,
+    _: *const std::ffi::c_char, _: *const std::ffi::c_char) -> i32 { -1 }

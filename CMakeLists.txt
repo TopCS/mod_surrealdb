@@ -54,6 +54,12 @@ target_compile_definitions(mod_surrealdb PRIVATE
 )
 
 target_link_libraries(mod_surrealdb PRIVATE PkgConfig::FreeSWITCH)
+option(WITH_EVENT_SPOOL "Enable persistent event buffering" OFF)
+if(WITH_EVENT_SPOOL)
+  find_package(SQLite3 REQUIRED)
+  target_link_libraries(mod_surrealdb PRIVATE SQLite::SQLite3)
+  target_compile_definitions(mod_surrealdb PRIVATE WITH_EVENT_SPOOL)
+endif()
 
 # Optional Rust FFI wiring
 set(FFI_HINT_DIR "${CMAKE_SOURCE_DIR}/surrealdb_ffi/target/release" CACHE PATH "Hint directory for libsurrealdb_ffi.{so,a}")

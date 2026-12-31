@@ -19,8 +19,12 @@
 #include <switch.h>
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 #include <time.h>
 #include <switch_json.h>
+#ifdef WITH_EVENT_SPOOL
+#include <sqlite3.h>
+#endif
 
 #ifdef HAVE_SURREALDB_FFI
 #include "include/surrealdb_ffi.h"
@@ -30,8 +34,6 @@ static void surreal_ffi_log_cb(const char* msg, void* user_data)
     if (!msg) return;
     switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_INFO, "mod_surrealdb: %s\n", msg);
 }
-/* Allow running with older libsurrealdb_ffi without failing to load. */
-extern int32_t surreal_last_error_text(SurHandle* handle, char* buf, uint32_t len) __attribute__((weak));
 #endif
 
 #define MOD_SURREALDB_NAME "mod_surrealdb"
@@ -68,6 +70,7 @@ typedef struct mod_surrealdb_cfg_s {
 	char *event_filter;
 	uint32_t send_queue_size;
 	uint32_t circuit_breaker_ms;
+	char *spool_path;
     /* CDR sink */
     switch_bool_t enable_cdr;
     switch_bool_t enable_call_graph;
@@ -77,6 +80,9 @@ typedef struct mod_surrealdb_cfg_s {
 typedef struct mod_surrealdb_state_s {
 #ifdef HAVE_SURREALDB_FFI
 	SurHandle *handle;
+#ifdef WITH_EVENT_SPOOL
+	sqlite3 *spool;
+#endif
 #else
 	int unused;
 #endif
@@ -159,6 +165,8 @@ static void mod_surrealdb_read_config(switch_memory_pool_t *pool)
 				} else if (!strcasecmp(name, "circuit-breaker-ms")) {
 					uint32_t v = (uint32_t)atoi(value);
 					if (v) g_mod.cfg.circuit_breaker_ms = v;
+				} else if (!strcasecmp(name, "spool-path")) {
+					g_mod.cfg.spool_path = switch_core_strdup(pool, value);
 				} else if (!strcasecmp(name, "enable-cdr")) {
 					g_mod.cfg.enable_cdr = switch_true(value);
 				} else if (!strcasecmp(name, "enable-call-graph")) {
@@ -439,6 +447,16 @@ static void add_call_metadata(cJSON *root, switch_event_t *evt)
 	if (!zstr(history)) cJSON_AddStringToObject(root, "transfer_history", history);
 }
 
+static void add_measure(cJSON *root, switch_event_t *evt, const char *key, const char *header)
+{
+	const char *raw = switch_event_get_header(evt, header);
+	char *end;
+	if (zstr(raw)) return;
+	double value = strtod(raw, &end);
+	if (end != raw && !*end && isfinite(value) && value >= 0)
+		cJSON_AddNumberToObject(root, key, value);
+}
+
 static void mod_surrealdb_cdr_handler(switch_event_t *evt)
 {
 	mod_surrealdb_state_t *st = (mod_surrealdb_state_t *)evt->bind_user_data;
@@ -476,6 +494,13 @@ static void mod_surrealdb_cdr_handler(switch_event_t *evt)
 		ADD_I("end_epoch", "variable_end_epoch");
 		ADD_I("duration", "variable_duration");
 		ADD_I("billsec", "variable_billsec");
+		ADD_S("gateway", "variable_sip_gateway_name");
+		ADD_S("codec", "variable_read_codec");
+		add_measure(root, evt, "mos", "variable_rtp_audio_in_mos");
+		add_measure(root, evt, "loss_rate", "variable_rtp_audio_in_jitter_loss_rate");
+		add_measure(root, evt, "jitter_max_variance", "variable_rtp_audio_in_jitter_max_variance");
+		add_measure(root, evt, "pdd_ms", "variable_progressmsec");
+		add_measure(root, evt, "rtt_ms", "variable_surreal_rtt_ms");
 
 		/* Channel info */
 		ADD_S("context", "variable_user_context");
@@ -507,10 +532,17 @@ static void mod_surrealdb_cdr_handler(switch_event_t *evt)
 	}
 }
 
+#ifdef WITH_EVENT_SPOOL
+#include "mod_surrealdb_spool.h"
+#endif
+
 static void *SWITCH_THREAD_FUNC mod_surrealdb_event_thread(switch_thread_t *thread, void *obj)
 {
 	mod_surrealdb_state_t *st = (mod_surrealdb_state_t *)obj;
 	(void)thread;
+#ifdef WITH_EVENT_SPOOL
+	if (st->spool) return mod_surrealdb_spool_run(st);
+#endif
 	while (st->events_running) {
 		mod_surrealdb_evtmsg_t *msg = NULL;
 		if (!st->events_running) break;
@@ -538,7 +570,7 @@ static void *SWITCH_THREAD_FUNC mod_surrealdb_event_thread(switch_thread_t *thre
 static void mod_surrealdb_start_event_sink(switch_memory_pool_t *pool)
 {
 	if (!(g_mod.cfg.enable_events || g_mod.cfg.enable_cdr)) return;
-	if (!g_mod.handle) {
+	if (!g_mod.handle && zstr(g_mod.cfg.spool_path)) {
 		switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_WARNING, "%s: enable-events is true but not connected; skipping\n", MOD_SURREALDB_NAME);
 		return;
 	}
@@ -556,7 +588,7 @@ static void mod_surrealdb_start_event_sink(switch_memory_pool_t *pool)
 	/* Start worker thread */
 	switch_threadattr_t *thd_attr = NULL;
 	switch_threadattr_create(&thd_attr, pool);
-	switch_threadattr_stacksize_set(thd_attr, SWITCH_THREAD_STACKSIZE);
+	switch_threadattr_stacksize_set(thd_attr, SWITCH_SYSTEM_THREAD_STACKSIZE);
 	g_mod.events_running = SWITCH_TRUE;
 	if (switch_thread_create(&g_mod.event_thread, thd_attr, mod_surrealdb_event_thread, &g_mod, pool)) {
 		switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "%s: cannot create event sender thread\n", MOD_SURREALDB_NAME);
@@ -646,6 +678,9 @@ static void mod_surrealdb_stop_event_sink(void)
 		void *item = NULL;
 		while (switch_queue_trypop(g_mod.send_queue, &item) == SWITCH_STATUS_SUCCESS) {
 			mod_surrealdb_evtmsg_t *msg = (mod_surrealdb_evtmsg_t *)item;
+#ifdef WITH_EVENT_SPOOL
+			if (g_mod.spool) mod_surrealdb_store(g_mod.spool, msg);
+#endif
 			mod_surrealdb_evtmsg_destroy(&msg);
 		}
 		g_mod.send_queue = NULL;
@@ -661,9 +696,23 @@ SWITCH_MODULE_LOAD_FUNCTION(mod_surrealdb_load)
 
 	mod_surrealdb_read_config(pool);
 	mod_surrealdb_log_cfg();
+	if (!zstr(g_mod.cfg.spool_path)) {
+#if defined(WITH_EVENT_SPOOL) && defined(HAVE_SURREALDB_FFI)
+		if (!g_mod.cfg.connect_on_load || surreal_is_stub() || !mod_surrealdb_spool_open(&g_mod)) {
+			switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "Cannot open spool: check credentials, ownership, path and destination\n");
+			return SWITCH_STATUS_FALSE;
+		}
+#else
+		switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "spool-path requires WITH_EVENT_SPOOL and real FFI\n");
+		return SWITCH_STATUS_FALSE;
+#endif
+	}
 
 #ifdef HAVE_SURREALDB_FFI
 	if (surreal_init_runtime() != 0) {
+#ifdef WITH_EVENT_SPOOL
+		if (g_mod.spool) sqlite3_close(g_mod.spool);
+#endif
 		switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR, "%s: runtime init failed.\n", MOD_SURREALDB_NAME);
 		return SWITCH_STATUS_FALSE;
 	}
@@ -718,6 +767,12 @@ SWITCH_MODULE_SHUTDOWN_FUNCTION(mod_surrealdb_shutdown)
 	switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_INFO, "%s: shutdown...\n", MOD_SURREALDB_NAME);
 #ifdef HAVE_SURREALDB_FFI
 	mod_surrealdb_stop_event_sink();
+#ifdef WITH_EVENT_SPOOL
+	if (g_mod.spool) {
+		sqlite3_close(g_mod.spool);
+		g_mod.spool = NULL;
+	}
+#endif
 	if (g_mod.handle) {
 		surreal_close(g_mod.handle);
 		g_mod.handle = NULL;

@@ -46,6 +46,9 @@
     <param name="event-filter" value="SWITCH_EVENT_CHANNEL_CREATE,SWITCH_EVENT_CHANNEL_DESTROY,SWITCH_EVENT_DTMF"/>
     <!-- Bounded queue capacity for event publishing (events) -->
     <param name="send-queue-size" value="1000"/>
+    <!-- Optional WITH_EVENT_SPOOL build. Use a private directory per destination.
+    <param name="spool-path" value="/var/lib/freeswitch/surreal/pending.db"/>
+    -->
     <!-- Circuit breaker interval after queue full (milliseconds) -->
     <param name="circuit-breaker-ms" value="10000"/>
 
