@@ -119,8 +119,13 @@ for rollback.
 
 After generating two revisions for the example matrix, run
 `bash tests/test-apt.sh`. It generates a temporary test signing key and
-uses only the local signed repository to install and upgrade in disposable
-containers. It does not start FreeSWITCH or configure host APT.
+uses only the local signed repository in disposable containers with networking
+disabled. It checks installation, upgrade, preservation of local configuration
+and rollback to the original library checksums. With the matching Docker SDK
+image it also checks rejection of an incompatible version or module path
+and dynamically loads the upgraded module. Local prefix tests without the
+image only mount the host's pkg-config directory read-only.
+The test does not start FreeSWITCH or configure host APT.
 `bash tests/test-deb-sdk.sh` exercises the alternative SDK extraction and
 dependency pinning with locally repacked fixtures, not a vendor release.
 For a runtime smoke test extract a compatible package with dpkg-deb -x
